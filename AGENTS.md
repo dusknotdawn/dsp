@@ -1,0 +1,33 @@
+# Shared packages
+
+This repository owns shared test and tooling packages. Products mount it as a git submodule and add `<submodule>/packages/*` to their `pnpm-workspace.yaml`. Packages ship TypeScript source through workspace resolution. Inside a product, run pnpm from the product root, never inside the mounted submodule.
+
+Changes to this repository come from Dusk's Dawn session. Product agents read it and return needed changes to Dusk; products bump their submodule pin once a change lands. Keep product settings, seeds, service tags, and request runners in the product repositories. Products are greenfield: a change replaces the old behavior outright, with no compatibility shims, deprecated aliases, dual code paths or old-format readers, and consumers update to the new API when they bump the pin. Keep each package focused on its approved scope.
+
+A capability one product needs lands in that product. It moves into this repository only when a second product needs it as-is, because shared code built for one caller grows options and policy no other product wants.
+
+Use Node >=26 and pnpm 12.4.2. Run these commands from the repository root:
+
+- `pnpm install`
+- `pnpm check`
+- `pnpm fmt` or `pnpm fmt:check`
+- `pnpm test:unit`
+- `pnpm test:db`, with the local test environment set as described in README.md
+- `pnpm test`, for both test suites
+
+Test harnesses use only `TEST_DATABASE_URL`. Its role owns the template, can create and drop databases, and can terminate sessions on the template.
+
+Database self-tests may create or modify only `dusk_shared_test` and its worker copies on localhost:5432. They flush Redis databases from the `REDIS_URL` index upward; point it at a dedicated Redis. Credentials stay outside tracked files. Product owners handle changes in their repositories; shared-package work belongs here.
+
+Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
+
+<!-- BEGIN:turborepo-agent-rules -->
+
+# This is NOT the Turborepo you know
+
+Turborepo configuration, task behavior, and CLI commands can vary between installed versions and may differ from your training data. Resolve the `turbo` package from this file's directory or relevant workspace; in monorepos, it may not be visible from the repository root. For example, run `node -p "require.resolve('turbo/package.json')"` from a workspace that depends on `turbo`.
+
+Read `docs/README.md` inside that installed package first, then read the relevant pages from its `docs/` directory before changing Turborepo configuration or commands. Heed deprecation notices. These bundled docs match the installed package version and are available without network access.
+
+This block is written and re-added by `turbo` before repository-scoped commands when an AI agent is detected. In the Turborepo source repository, its template is defined in `crates/turborepo-cli/src/cli/agent_guidance.rs`. Removing the managed block while updates are enabled means a later qualifying invocation will add it again. Set `"agentGuidance": false` in the root `turbo.json` or `turbo.jsonc` to opt out; this does not remove an existing block. Keep the block committed with your work to avoid an uncommitted change on the next agent invocation.
+<!-- END:turborepo-agent-rules -->

@@ -1,0 +1,8 @@
+import { defineSindriConfig } from "@dusk/sindri";
+
+export default defineSindriConfig({
+    project: { name: "dusk-shared-packages" },
+    quality: {
+        commands: [{ name: "typecheck", command: ["pnpm", "check"] }],
+    },
+});

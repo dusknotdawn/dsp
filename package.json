@@ -1,0 +1,24 @@
+{
+    "name": "@dusk/shared-packages",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "check": "turbo check",
+        "fmt": "oxfmt . '!**/.codex/**'",
+        "fmt:check": "oxfmt --check . '!**/.codex/**'",
+        "test:unit": "turbo test:unit",
+        "test:db": "turbo test:db --concurrency=1",
+        "test": "pnpm test:unit && pnpm test:db",
+        "quality": "sindri quality"
+    },
+    "devDependencies": {
+        "@dusk/sindri": "workspace:*",
+        "@types/node": "catalog:",
+        "oxfmt": "catalog:",
+        "turbo": "catalog:"
+    },
+    "engines": {
+        "node": ">=26"
+    },
+    "packageManager": "pnpm@12.4.2"
+}

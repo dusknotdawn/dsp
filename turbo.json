@@ -1,0 +1,24 @@
+{
+    "$schema": "https://turborepo.com/schema.json",
+    "tasks": {
+        "check": {
+            "dependsOn": ["^check"],
+            "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tsconfig.json"]
+        },
+        "test:unit": {
+            "cache": false
+        },
+        "test:db": {
+            "cache": false,
+            "passThroughEnv": [
+                "NODE_ENV",
+                "TEST_DATABASE_URL",
+                "REDIS_URL",
+                "TEST_DB_LANE"
+            ]
+        },
+        "//#quality": {
+            "cache": false
+        }
+    }
+}
