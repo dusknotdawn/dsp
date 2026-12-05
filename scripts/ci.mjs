@@ -1,5 +1,69 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+} from "node:fs";
+
+const browserReports = "ci-reports/browser-blob";
+const unitReports = "ci-reports/unit";
+
+function writeShardResult(directory, shard, result) {
+    const name = shard.replace("/", "-of-");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(`${directory}/dsp-shard-${name}.result`, `${result}\n`);
+}
+
+function mergeBrowserResults() {
+    const markerName = /^dsp-shard-([1-9]\d*)-of-([1-9]\d*)\.result$/;
+    const markers = existsSync(browserReports)
+        ? readdirSync(browserReports).filter((file) => markerName.test(file))
+        : [];
+    const expected = Number(markers[0]?.match(markerName)?.[2] ?? 0);
+    const complete =
+        expected > 0 &&
+        markers.length === expected &&
+        markers.every((file) => {
+            const [, index, total] = file.match(markerName);
+            return Number(index) <= expected && Number(total) === expected;
+        });
+    const results = markers.map((file) =>
+        readFileSync(`${browserReports}/${file}`, "utf8")
+            .split("\n", 1)[0]
+            .trim(),
+    );
+    const passed = results.filter((result) => result === "passed").length;
+    const skipped = results.filter((result) => result === "skipped").length;
+    const failedShards = markers
+        .filter((_, index) => !["passed", "skipped"].includes(results[index]))
+        .map((file) => {
+            const [, index, total] = file.match(markerName);
+            return `${index}/${total}`;
+        });
+    const summaryLines = [
+        "## Browser self-tests",
+        `${passed} passed, ${skipped} skipped, ${failedShards.length} failed.`,
+    ];
+    if (!complete) {
+        summaryLines.push(
+            expected > 0
+                ? `Expected results from all ${expected} browser shards. Found ${results.length} result markers.`
+                : "No browser shard results were uploaded.",
+        );
+    }
+    if (failedShards.length > 0) {
+        summaryLines.push(`Failed shards: ${failedShards.join(", ")}.`);
+    }
+    const summary = `${summaryLines.join("\n\n")}\n`;
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    }
+    if (failedShards.length > 0 || !complete) process.exitCode = 1;
+}
 
 function comparisonBase() {
     if (!process.env.GITHUB_EVENT_PATH) return;
@@ -32,14 +96,43 @@ function run(command, ...args) {
     if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+function readShard(variable) {
+    const shard = process.env[variable] ?? "1/1";
+    const [index, count] = shard.split("/").map(Number);
+    if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || index > count) {
+        throw new Error(`Invalid ${variable}: ${shard}`);
+    }
+    return shard;
+}
+
+function vitestShardArgs(shard) {
+    return shard === "1/1" ? [] : ["--", `--shard=${shard}`, "--passWithNoTests"];
+}
+
 const job = process.argv[2];
-if (job !== "gate" && job !== "db" && job !== "browser")
+if (job === "browser:merge") {
+    mergeBrowserResults();
+    process.exit(process.exitCode ?? 0);
+}
+if (!["gate", "db", "browser", "unit"].includes(job)) {
     throw new Error(`Unknown CI job: ${job}`);
+}
+
+const shard =
+    job === "browser"
+        ? readShard("CI_BROWSER_SHARD")
+        : job === "unit"
+          ? readShard("CI_UNIT_SHARD")
+          : "1/1";
 
 const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
 const codeChanges = changes?.filter((path) => !path.endsWith(".md"));
 if (codeChanges?.length === 0) {
+    if (job === "browser" || job === "unit") {
+        const reports = job === "browser" ? browserReports : unitReports;
+        writeShardResult(reports, shard, "skipped\nMarkdown-only changes");
+    }
     console.log(
         "No code changes. Skipping CI dependency installation and checks.",
     );
@@ -60,9 +153,20 @@ if (packageChanges) {
     process.env.TURBO_SCM_HEAD = "HEAD";
 }
 
+if (job === "browser") writeShardResult(browserReports, shard, "failed");
+if (job === "unit") writeShardResult(unitReports, shard, "failed");
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
-    run("pnpm", "exec", "turbo", "test:browser", "--log-order=stream", ...scope);
+    run(
+        "pnpm",
+        "exec",
+        "turbo",
+        "test:browser",
+        "--log-order=stream",
+        ...scope,
+        ...vitestShardArgs(shard),
+    );
+    writeShardResult(browserReports, shard, "passed");
 } else {
     // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
@@ -79,10 +183,20 @@ if (job === "browser") {
         process.env.TEST_DATABASE_URL = database.href;
     }
     process.env.NODE_ENV = "test";
-    if (job === "gate") {
-        run("pnpm", "quality");
-        run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
-    } else {
+    if (job === "db") {
         run("pnpm", "test:db", ...scope);
+    } else {
+        if (job === "gate") run("pnpm", "quality");
+        if (job === "unit" || process.env.CI_UNIT_SHARDED !== "1") {
+            run(
+                "pnpm",
+                "test:unit",
+                ...scope,
+                "--filter=!@dusk/test-reporters",
+                ...vitestShardArgs(shard),
+            );
+        }
     }
 }
+
+if (job === "unit") writeShardResult(unitReports, shard, "passed");

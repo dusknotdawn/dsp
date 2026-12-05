@@ -11,6 +11,14 @@ on:
                 description: Start disposable Postgres and Redis for the test fixtures
                 type: boolean
                 required: true
+            browser-shards:
+                description: Number of parallel browser shards
+                type: number
+                default: 1
+            unit-shards:
+                description: Number of unit test shards. Set to 1 to run unit tests inside gate
+                type: number
+                default: 1
 
 permissions:
     contents: read
@@ -69,6 +77,8 @@ jobs:
             - &setup-bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
             - run: pnpm ci:gate
+              env:
+                  CI_UNIT_SHARDED: ${{ inputs.unit-shards > 1 && '1' || '' }}
             - &check-pnpm-store
               name: Check whether the caller populated the pnpm store
               shell: bash
@@ -91,8 +101,38 @@ jobs:
             - run: pnpm ci:db
             - *check-pnpm-store
 
-    browser:
-        name: browser
+    plan:
+        name: browser plan
+        if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+        runs-on: ${{ inputs.runner }}
+        env:
+            SHARD_COUNT: ${{ inputs.browser-shards }}
+        outputs:
+            shards: ${{ steps.shards.outputs.shards }}
+        steps:
+            - &plan-shards
+              id: shards
+              shell: bash
+              run: |
+                  shards=$(jq -cn --argjson count "$SHARD_COUNT" '
+                      $count | if . >= 1 and . <= 256 and floor == . then
+                          [range(1; . + 1)]
+                      else
+                          error("Shard count must be an integer from 1 to 256")
+                      end
+                  ')
+                  echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+    browser-shard:
+        name: browser shard ${{ matrix.shard }}
+        needs: plan
+        if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        env:
+            CI_BROWSER_SHARD: ${{ matrix.shard }}/${{ inputs.browser-shards }}
         runs-on: ${{ inputs.runner }}
         timeout-minutes: 30
         services: *test-services
@@ -129,3 +169,182 @@ jobs:
                   key: ${{ steps.playwright-cache.outputs.key }}
             - run: pnpm ci:browser
             - *check-pnpm-store
+            - name: Upload browser report
+              if: ${{ always() }}
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: browser-blob-${{ matrix.shard }}
+                  path: ci-reports/browser-blob/
+                  if-no-files-found: error
+                  overwrite: true
+                  include-hidden-files: true
+
+    browser:
+        name: browser
+        needs: [plan, browser-shard]
+        if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+        env:
+            DSP_CI_SHARDS: ${{ needs.plan.outputs.shards || '[]' }}
+            DSP_CI_ARTIFACT_PREFIX: browser-blob
+            DSP_CI_REPORT_DIR: ci-reports/browser-blob
+            DSP_CI_FLATTEN_REPORTS: "1"
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 20
+        steps:
+            - *checkout
+            - *setup-pnpm
+            - *setup-node
+            - *setup-bun
+            - name: Download browser reports
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              with:
+                  pattern: ${{ inputs.browser-shards == 1 && 'browser-blob-1' || 'browser-blob-*' }}
+                  path: ${{ runner.temp }}/dsp-shard-archives
+                  skip-decompress: true
+            - &extract-shard-reports
+              name: Require and extract every shard artifact
+              shell: bash
+              run: |
+                  mapfile -t shards < <(jq -r '.[]' <<< "$DSP_CI_SHARDS")
+                  if (( ${#shards[@]} == 0 )); then
+                      echo '::error::No shard list was produced.'
+                      exit 1
+                  fi
+                  shopt -s nullglob dotglob
+                  root="$RUNNER_TEMP/dsp-shard-archives"
+                  failed=0
+                  for shard in "${shards[@]}"; do
+                      artifact="$DSP_CI_ARTIFACT_PREFIX-$shard"
+                      archive_dir="$root/$artifact"
+                      if (( ${#shards[@]} == 1 )); then
+                          archive_dir="$root"
+                      fi
+                      archives=("$archive_dir"/*)
+                      if (( ${#archives[@]} != 1 )) || [[ ! -f "${archives[0]}" ]]; then
+                          message="Missing shard artifact: $artifact."
+                          echo "::error::$message"
+                          printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+                          failed=1
+                          continue
+                      fi
+                      destination="$DSP_CI_REPORT_DIR/$artifact"
+                      if [[ "${DSP_CI_FLATTEN_REPORTS:-}" == 1 ]]; then
+                          destination="$DSP_CI_REPORT_DIR"
+                      fi
+                      mkdir -p "$destination"
+                      unzip -oq "${archives[0]}" -d "$destination"
+                  done
+                  exit "$failed"
+            - name: Require every browser shard to pass
+              if: ${{ !cancelled() && needs.browser-shard.result != 'success' }}
+              run: |
+                  message='Browser shard jobs concluded with ${{ needs.browser-shard.result }}.'
+                  echo "::error::$message"
+                  printf '\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
+            - run: pnpm ci:browser:merge
+              if: ${{ !cancelled() }}
+            - *check-pnpm-store
+
+    unit-plan:
+        name: unit plan
+        if: ${{ inputs.unit-shards != 1 }}
+        runs-on: ${{ inputs.runner }}
+        env:
+            SHARD_COUNT: ${{ inputs.unit-shards }}
+        outputs:
+            shards: ${{ steps.shards.outputs.shards }}
+        steps:
+            - *plan-shards
+
+    unit-shard:
+        name: unit shard ${{ matrix.shard }}
+        needs: unit-plan
+        if: ${{ inputs.unit-shards > 1 }}
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: ${{ fromJSON(needs.unit-plan.outputs.shards) }}
+        env:
+            CI_UNIT_SHARD: ${{ matrix.shard }}/${{ inputs.unit-shards }}
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 20
+        services: *test-services
+        steps:
+            - *checkout
+            - *setup-pnpm
+            - *setup-node
+            - *setup-bun
+            - id: unit-tests
+              run: pnpm ci:unit
+            - *check-pnpm-store
+            - name: Record unit test result
+              if: ${{ always() }}
+              shell: bash
+              env:
+                  UNIT_RESULT: ${{ steps.unit-tests.outcome }}
+                  UNIT_SHARD_INDEX: ${{ matrix.shard }}
+              run: |
+                  if [[ -d ci-reports/unit ]] && [[ -n "$(find ci-reports/unit -type f -print -quit)" ]]; then
+                      printf '%s\n' "$UNIT_RESULT" > "ci-reports/unit/dsp-ci-unit-result-$UNIT_SHARD_INDEX.txt"
+                  fi
+            - name: Upload unit results
+              if: ${{ always() }}
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: unit-results-${{ matrix.shard }}
+                  path: ci-reports/unit/
+                  if-no-files-found: error
+                  overwrite: true
+                  include-hidden-files: true
+
+    unit:
+        name: unit
+        needs: [unit-plan, unit-shard]
+        if: ${{ always() && inputs.unit-shards != 1 }}
+        env:
+            DSP_CI_SHARDS: ${{ needs.unit-plan.outputs.shards || '[]' }}
+            DSP_CI_ARTIFACT_PREFIX: unit-results
+            DSP_CI_REPORT_DIR: ci-reports/unit
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 5
+        steps:
+            - name: Download unit results
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              with:
+                  pattern: unit-results-*
+                  path: ${{ runner.temp }}/dsp-shard-archives
+                  skip-decompress: true
+            - *extract-shard-reports
+            - name: Summarize unit shards
+              if: ${{ !cancelled() }}
+              shell: bash
+              env:
+                  SHARD_RESULT: ${{ needs.unit-shard.result }}
+              run: |
+                  failed=0
+                  mapfile -t shards < <(jq -r '.[]' <<< "$DSP_CI_SHARDS")
+                  {
+                      printf '## Unit tests\n\n'
+                      if (( ${#shards[@]} > 0 )); then
+                          printf '| Shard | Unit command result |\n| --- | --- |\n'
+                          for shard in "${shards[@]}"; do
+                              marker="$DSP_CI_REPORT_DIR/unit-results-$shard/dsp-ci-unit-result-$shard.txt"
+                              result=missing
+                              if [[ -f "$marker" ]]; then
+                                  read -r result < "$marker"
+                              fi
+                              case "$result" in
+                                  success) ;;
+                                  failure|cancelled|skipped|missing) failed=1 ;;
+                                  *) result=invalid; failed=1 ;;
+                              esac
+                              printf '| %s | %s |\n' "$shard" "$result"
+                          done
+                      fi
+                      if [[ "$SHARD_RESULT" != success ]]; then
+                          printf '\nUnit shard jobs concluded with %s.\n' "$SHARD_RESULT"
+                          failed=1
+                      fi
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  exit "$failed"
