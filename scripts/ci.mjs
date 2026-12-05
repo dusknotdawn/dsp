@@ -37,20 +37,32 @@ function mergeBrowserResults() {
     );
     const passed = results.filter((result) => result === "passed").length;
     const skipped = results.filter((result) => result === "skipped").length;
-    const failed = results.length - passed - skipped;
-    let outcome = `${passed} passed, ${skipped} skipped, ${failed} failed.`;
+    const failedShards = markers
+        .filter((_, index) => !["passed", "skipped"].includes(results[index]))
+        .map((file) => {
+            const [, index, total] = file.match(markerName);
+            return `${index}/${total}`;
+        });
+    const summaryLines = [
+        "## Browser self-tests",
+        `${passed} passed, ${skipped} skipped, ${failedShards.length} failed.`,
+    ];
     if (!complete) {
-        outcome =
+        summaryLines.push(
             expected > 0
                 ? `Expected results from all ${expected} browser shards. Found ${results.length} result markers.`
-                : "No browser shard results were uploaded.";
+                : "No browser shard results were uploaded.",
+        );
     }
-    const summary = `## Browser self-tests\n\n${outcome}\n`;
+    if (failedShards.length > 0) {
+        summaryLines.push(`Failed shards: ${failedShards.join(", ")}.`);
+    }
+    const summary = `${summaryLines.join("\n\n")}\n`;
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) {
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
     }
-    if (failed || !complete) process.exitCode = 1;
+    if (failedShards.length > 0 || !complete) process.exitCode = 1;
 }
 
 function comparisonBase() {
