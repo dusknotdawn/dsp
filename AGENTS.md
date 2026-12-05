@@ -28,7 +28,7 @@ Expect `ci / gate` and `ci / browser` on PR updates and pushes to `main`. DSP ca
 
 Package changes select the changed packages and their dependents. Workspace changes run both checks across the workspace. Markdown-only changes skip dependency installation and all checks inside both jobs.
 
-Callers supply `runner` and `postgres`. With `postgres: true`, each job gets its own loopback services through `TEST_DATABASE_URL` and `REDIS_URL`. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
+Callers supply `runner` and `postgres`. With `postgres: true`, each job gets its own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
 
 Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
 

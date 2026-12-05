@@ -28,7 +28,7 @@ jobs:
         timeout-minutes: 20
         services: &test-services
             postgres:
-                image: ${{ inputs.postgres && 'postgres:17' || '' }}
+                image: ${{ inputs.postgres && 'postgres:18' || '' }}
                 env:
                     POSTGRES_USER: ci
                     POSTGRES_PASSWORD: ci-local-only
