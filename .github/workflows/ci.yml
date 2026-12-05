@@ -21,3 +21,4 @@ jobs:
             postgres: true
             browser-shards: 1
             unit-shards: 1
+            db-shards: 1
