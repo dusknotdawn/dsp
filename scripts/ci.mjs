@@ -9,12 +9,34 @@ import {
 } from "node:fs";
 
 const browserReports = "ci-reports/browser-blob";
-const unitReports = "ci-reports/unit";
+const reportJobs = {
+    browser: { directory: browserReports, variable: "CI_BROWSER_SHARD" },
+    unit: { directory: "ci-reports/unit", variable: "CI_UNIT_SHARD" },
+    db:
+        process.env.CI_DB_SHARD === undefined
+            ? undefined
+            : {
+                  directory: "ci-reports/db",
+                  variable: "CI_DB_SHARD",
+                  summary: true,
+              },
+};
 
-function writeShardResult(directory, shard, result) {
-    const name = shard.replace("/", "-of-");
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(`${directory}/dsp-shard-${name}.result`, `${result}\n`);
+function writeShardResult(report, shard, result) {
+    mkdirSync(report.directory, { recursive: true });
+    if (report.summary) {
+        const [index] = shard.split("/");
+        writeFileSync(
+            `${report.directory}/shard-${index}.md`,
+            `## DB shard ${shard}\n\n${result}\n`,
+        );
+    } else {
+        const name = shard.replace("/", "-of-");
+        writeFileSync(
+            `${report.directory}/dsp-shard-${name}.result`,
+            `${result}\n`,
+        );
+    }
 }
 
 function mergeBrowserResults() {
@@ -118,21 +140,14 @@ if (!["gate", "db", "browser", "unit"].includes(job)) {
     throw new Error(`Unknown CI job: ${job}`);
 }
 
-const shard =
-    job === "browser"
-        ? readShard("CI_BROWSER_SHARD")
-        : job === "unit"
-          ? readShard("CI_UNIT_SHARD")
-          : "1/1";
+const report = reportJobs[job];
+const shard = report ? readShard(report.variable) : "1/1";
 
 const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
 const codeChanges = changes?.filter((path) => !path.endsWith(".md"));
 if (codeChanges?.length === 0) {
-    if (job === "browser" || job === "unit") {
-        const reports = job === "browser" ? browserReports : unitReports;
-        writeShardResult(reports, shard, "skipped\nMarkdown-only changes");
-    }
+    if (report) writeShardResult(report, shard, "skipped\nMarkdown-only changes");
     console.log(
         "No code changes. Skipping CI dependency installation and checks.",
     );
@@ -153,8 +168,7 @@ if (packageChanges) {
     process.env.TURBO_SCM_HEAD = "HEAD";
 }
 
-if (job === "browser") writeShardResult(browserReports, shard, "failed");
-if (job === "unit") writeShardResult(unitReports, shard, "failed");
+if (report) writeShardResult(report, shard, "failed");
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
     run(
@@ -166,7 +180,6 @@ if (job === "browser") {
         ...scope,
         ...vitestShardArgs(shard),
     );
-    writeShardResult(browserReports, shard, "passed");
 } else {
     // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
@@ -184,7 +197,7 @@ if (job === "browser") {
     }
     process.env.NODE_ENV = "test";
     if (job === "db") {
-        run("pnpm", "test:db", ...scope);
+        run("pnpm", "test:db", ...scope, ...vitestShardArgs(shard));
     } else {
         if (job === "gate") run("pnpm", "quality");
         if (job === "unit" || process.env.CI_UNIT_SHARDED !== "1") {
@@ -199,4 +212,4 @@ if (job === "browser") {
     }
 }
 
-if (job === "unit") writeShardResult(unitReports, shard, "passed");
+if (report) writeShardResult(report, shard, "passed");
