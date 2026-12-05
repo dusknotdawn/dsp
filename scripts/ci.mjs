@@ -11,33 +11,43 @@ import {
 const browserReports = "ci-reports/browser-blob";
 
 function writeBrowserResult(shard, result) {
-    const [index] = shard.split("/");
+    const name = shard.replace("/", "-of-");
     mkdirSync(browserReports, { recursive: true });
-    writeFileSync(`${browserReports}/dsp-shard-${index}.result`, `${result}\n`);
+    writeFileSync(`${browserReports}/dsp-shard-${name}.result`, `${result}\n`);
 }
 
 function mergeBrowserResults() {
+    const markerName = /^dsp-shard-([1-9]\d*)-of-([1-9]\d*)\.result$/;
     const markers = existsSync(browserReports)
-        ? readdirSync(browserReports).filter((file) =>
-              /^dsp-shard-[1-9]\d*\.result$/.test(file),
-          )
+        ? readdirSync(browserReports).filter((file) => markerName.test(file))
         : [];
+    const expected = Number(markers[0]?.match(markerName)?.[2] ?? 0);
+    const complete =
+        expected > 0 &&
+        markers.length === expected &&
+        markers.every((file) => {
+            const [, index, total] = file.match(markerName);
+            return Number(index) <= expected && Number(total) === expected;
+        });
     const results = markers.map((file) =>
         readFileSync(`${browserReports}/${file}`, "utf8").trim(),
     );
     const passed = results.filter((result) => result === "passed").length;
     const skipped = results.filter((result) => result === "skipped").length;
     const failed = results.length - passed - skipped;
-    const outcome =
-        results.length === 0
-            ? "No browser shard results were uploaded."
-            : `${passed} passed, ${skipped} skipped, ${failed} failed.`;
+    let outcome = `${passed} passed, ${skipped} skipped, ${failed} failed.`;
+    if (!complete) {
+        outcome =
+            expected > 0
+                ? `Expected results from all ${expected} browser shards. Found ${results.length} result markers.`
+                : "No browser shard results were uploaded.";
+    }
     const summary = `## Browser self-tests\n\n${outcome}\n`;
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) {
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
     }
-    if (failed || results.length === 0) process.exitCode = 1;
+    if (failed || !complete) process.exitCode = 1;
 }
 
 function comparisonBase() {

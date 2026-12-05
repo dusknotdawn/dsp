@@ -169,6 +169,7 @@ jobs:
                   name: browser-blob-${{ matrix.shard }}
                   path: ci-reports/browser-blob/
                   if-no-files-found: warn
+                  overwrite: true
                   include-hidden-files: true
 
     browser:
