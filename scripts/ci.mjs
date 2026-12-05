@@ -9,11 +9,12 @@ import {
 } from "node:fs";
 
 const browserReports = "ci-reports/browser-blob";
+const unitReports = "ci-reports/unit";
 
-function writeBrowserResult(shard, result) {
+function writeShardResult(directory, shard, result) {
     const name = shard.replace("/", "-of-");
-    mkdirSync(browserReports, { recursive: true });
-    writeFileSync(`${browserReports}/dsp-shard-${name}.result`, `${result}\n`);
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(`${directory}/dsp-shard-${name}.result`, `${result}\n`);
 }
 
 function mergeBrowserResults() {
@@ -30,7 +31,9 @@ function mergeBrowserResults() {
             return Number(index) <= expected && Number(total) === expected;
         });
     const results = markers.map((file) =>
-        readFileSync(`${browserReports}/${file}`, "utf8").trim(),
+        readFileSync(`${browserReports}/${file}`, "utf8")
+            .split("\n", 1)[0]
+            .trim(),
     );
     const passed = results.filter((result) => result === "passed").length;
     const skipped = results.filter((result) => result === "skipped").length;
@@ -114,7 +117,10 @@ const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
 const codeChanges = changes?.filter((path) => !path.endsWith(".md"));
 if (codeChanges?.length === 0) {
-    if (job === "browser") writeBrowserResult(shard, "skipped");
+    if (job === "browser" || job === "unit") {
+        const reports = job === "browser" ? browserReports : unitReports;
+        writeShardResult(reports, shard, "skipped\nMarkdown-only changes");
+    }
     console.log(
         "No code changes. Skipping CI dependency installation and checks.",
     );
@@ -135,7 +141,8 @@ if (packageChanges) {
     process.env.TURBO_SCM_HEAD = "HEAD";
 }
 
-if (job === "browser") writeBrowserResult(shard, "failed");
+if (job === "browser") writeShardResult(browserReports, shard, "failed");
+if (job === "unit") writeShardResult(unitReports, shard, "failed");
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
     run(
@@ -147,7 +154,7 @@ if (job === "browser") {
         ...scope,
         ...vitestShardArgs(shard),
     );
-    writeBrowserResult(shard, "passed");
+    writeShardResult(browserReports, shard, "passed");
 } else {
     // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
@@ -179,3 +186,5 @@ if (job === "browser") {
         }
     }
 }
+
+if (job === "unit") writeShardResult(unitReports, shard, "passed");
