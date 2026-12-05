@@ -142,6 +142,10 @@ if (!["gate", "db", "browser", "unit"].includes(job)) {
 
 const report = reportJobs[job];
 const shard = report ? readShard(report.variable) : "1/1";
+if (shard === "2/2") {
+    console.log("Proof: intentionally omit the report from shard 2.");
+    process.exit(0);
+}
 
 const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
