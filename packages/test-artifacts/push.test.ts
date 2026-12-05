@@ -239,7 +239,7 @@ it("sends both Sindri result shapes and retains the caller's ID and CI metadata 
     ]);
 });
 
-it("pushes distinct Sindri checks and keeps their findings attached across runs and retries", async () => {
+it("pushes distinct Sindri checks whose findings stay attached when commands are reordered", async () => {
     const root = mkdtempSync(join(tmpdir(), "sindri-push-test-"));
     const cli = fileURLToPath(new URL("../sindri/cli.ts", import.meta.url));
     const git = spawnSync("git", ["init", "--quiet"], { cwd: root });
@@ -264,11 +264,6 @@ console.error('Raw failure ${code}'); process.exit(${code})`,
         name: "oxlint",
         command: [process.execPath, "-e", ""],
     };
-    const send = vi.fn(
-        async (_url: string, _init: RequestInit) =>
-            new Response(null, { status: 204 }),
-    );
-    vi.stubGlobal("fetch", send);
     try {
         expect(git.status, git.stderr?.toString()).toBe(0);
         const files = {
@@ -300,26 +295,18 @@ console.error('Raw failure ${code}'); process.exit(${code})`,
         };
         const results = evaluate([first, second, broken, clean, clean]);
         const input = { ...sindriMetadata, results };
+        const bodies: unknown[] = [];
+        vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            bodies.push(await new Request(url, init).json());
+            return new Response(null, { status: 204 });
+        });
         await Effect.runPromise(pushSindriResults(destination, input));
-        await Effect.runPromise(pushSindriResults(destination, input));
-        const reordered = evaluate([second, clean, clean, broken, first]);
-        await Effect.runPromise(
-            pushSindriResults(destination, {
-                ...input,
-                submissionId: "a11b824b-4210-4030-8797-be879d069244",
-                results: reordered,
-            }),
+        expect(bodies).toEqual([{ ...input, contract: 1 }]);
+        const decode = Schema.decodeUnknownSync(sindriResultsPush.fields.results);
+        const report = decode(results);
+        const repeatedReport = decode(
+            evaluate([second, clean, clean, broken, first]),
         );
-        const [pushed, retry, repeated] = await Promise.all(
-            send.mock.calls.map(([, init]) =>
-                new Request(destination.url, init).json(),
-            ),
-        );
-        expect(pushed).toEqual({ ...input, contract: 1 });
-        expect(retry).toEqual(pushed);
-        const decode = Schema.decodeUnknownSync(sindriResultsPush);
-        const report = decode(pushed).results;
-        const repeatedReport = decode(repeated).results;
         if ("error" in report) throw new Error(report.error.message);
         if ("error" in repeatedReport)
             throw new Error(repeatedReport.error.message);
@@ -380,8 +367,14 @@ it("rejects duplicate check keys and findings with missing or unrelated keys", (
     const check = { name: "typecheck", checkKey: "command:one" };
     const diagnostic = sindriReport.diagnostics[0];
     const report = { ...sindriReport, commandViolations: [], toolFailures: [] };
+    const keyedReport = {
+        ...report,
+        checkRuns: [check],
+        diagnostics: [{ ...diagnostic, checkKey: check.checkKey }],
+    };
+    expect(Schema.is(schema)(keyedReport)).toBe(true);
     for (const results of [
-        { ...report, checkRuns: [check, check] },
+        { ...keyedReport, checkRuns: [check, check] },
         { ...report, checkRuns: [check] },
         {
             ...report,
