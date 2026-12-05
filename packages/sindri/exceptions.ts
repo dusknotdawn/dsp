@@ -1,12 +1,13 @@
-import type { Diagnostic, QualityConfig } from "./config.ts";
+import type { KeyedDiagnostic, QualityConfig } from "./config.ts";
 
 export function applyExceptions(
-    diagnostics: Diagnostic[],
+    diagnostics: KeyedDiagnostic[],
     exceptions: NonNullable<QualityConfig["exceptions"]>,
     analyzed: (rule: string, file: string) => boolean,
-): Diagnostic[] {
-    const covered = new Set<Diagnostic>();
-    const stale: Diagnostic[] = [];
+    checkKey: string,
+): KeyedDiagnostic[] {
+    const covered = new Set<KeyedDiagnostic>();
+    const stale: KeyedDiagnostic[] = [];
     for (const exception of exceptions) {
         for (const [file, count] of Object.entries(exception.files)) {
             if (!analyzed(exception.rule, file)) continue;
@@ -18,6 +19,7 @@ export function applyExceptions(
             for (const item of findings.slice(0, count)) covered.add(item);
             if (findings.length < count) {
                 stale.push({
+                    checkKey,
                     tool: "sindri",
                     rule: "exception-count",
                     file,

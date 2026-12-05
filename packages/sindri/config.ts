@@ -65,3 +65,5 @@ export interface Diagnostic {
     message: string;
     importChain?: string[];
 }
+
+export type KeyedDiagnostic = Diagnostic & { checkKey: string };

@@ -83,11 +83,20 @@ export const reportPushResponse = Schema.Struct({
 
 export const attachmentStored = Schema.Struct({ id: attachmentId });
 
+const checkKey = text.check(
+    Schema.makeFilter(
+        (key) =>
+            storableText(key) || "Check key must be valid Unicode without NUL",
+    ),
+);
+const optionalCheckKey = Schema.optionalKey(checkKey);
+
 // The two documents emitted by sindri quality --json-file.
 export const sindriResults = Schema.Union([
     Schema.Struct({
         diagnostics: Schema.Array(
             Schema.Struct({
+                checkKey: optionalCheckKey,
                 tool: text,
                 rule: text,
                 file: relativePath,
@@ -99,17 +108,58 @@ export const sindriResults = Schema.Union([
         ),
         commandViolations: Schema.Array(
             Schema.Struct({
+                checkKey: optionalCheckKey,
                 name: text,
                 code: Schema.Int,
                 output: Schema.String,
             }),
         ),
         toolFailures: Schema.Array(
-            Schema.Struct({ tool: text, message: Schema.String }),
+            Schema.Struct({
+                checkKey: optionalCheckKey,
+                tool: text,
+                message: Schema.String,
+            }),
         ),
         exceptionCount: count,
         checks: Schema.Array(text),
-    }),
+        checkRuns: Schema.optionalKey(
+            Schema.Array(Schema.Struct({ checkKey, name: text })),
+        ),
+    }).check(
+        Schema.makeFilter(
+            ({ checkRuns, diagnostics, commandViolations, toolFailures }) => {
+                if (checkRuns === undefined)
+                    return (
+                        [
+                            ...diagnostics,
+                            ...commandViolations,
+                            ...toolFailures,
+                        ].every(({ checkKey }) => checkKey === undefined) ||
+                        "Check keys require a checkRuns inventory"
+                    );
+                const names = new Map(
+                    checkRuns.map(({ checkKey, name }) => [checkKey, name]),
+                );
+                if (names.size !== checkRuns.length)
+                    return "Check keys must be unique within checkRuns";
+                const matches = (key: string | undefined, name: string) =>
+                    key !== undefined && names.get(key) === name;
+                return (
+                    (diagnostics.every(({ checkKey, tool }) =>
+                        matches(checkKey, tool),
+                    ) &&
+                        commandViolations.every(({ checkKey, name }) =>
+                            matches(checkKey, name),
+                        ) &&
+                        toolFailures.every(({ checkKey, tool }) =>
+                            matches(checkKey, tool),
+                        )) ||
+                    "Each finding must have a check key matching its display name in checkRuns"
+                );
+            },
+        ),
+    ),
     Schema.Struct({
         error: Schema.Struct({
             code: Schema.Literals([

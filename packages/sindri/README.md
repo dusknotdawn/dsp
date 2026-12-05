@@ -188,6 +188,7 @@ Human output prints `file:line [tool/rule] message` with a column when available
 {
     "diagnostics": [
         {
+            "checkKey": "builtin:sindri",
             "tool": "sindri",
             "rule": "layer-direction",
             "file": "packages/logic/core/example.ts",
@@ -199,12 +200,33 @@ Human output prints `file:line [tool/rule] message` with a column when available
             ]
         }
     ],
-    "commandViolations": [{ "name": "typecheck", "code": 2, "output": "..." }],
+    "commandViolations": [
+        {
+            "checkKey": "command:ef9b0873702ba8b5823e4d1017a704f25a384ca350bb93441e7ed1ba1396a2a3:1",
+            "name": "typecheck",
+            "code": 2,
+            "output": "..."
+        }
+    ],
     "toolFailures": [],
     "exceptionCount": 1,
-    "checks": ["oxfmt", "oxlint", "knip", "sindri", "typecheck"]
+    "checks": ["oxfmt", "oxlint", "knip", "sindri", "typecheck"],
+    "checkRuns": [
+        { "checkKey": "builtin:oxfmt", "name": "oxfmt" },
+        { "checkKey": "builtin:oxlint", "name": "oxlint" },
+        { "checkKey": "builtin:knip", "name": "knip" },
+        { "checkKey": "builtin:sindri", "name": "sindri" },
+        {
+            "checkKey": "command:ef9b0873702ba8b5823e4d1017a704f25a384ca350bb93441e7ed1ba1396a2a3:1",
+            "name": "typecheck"
+        }
+    ]
 }
 ```
+
+`checkRuns` lists every check that ran, including passing checks and checks that failed to start. Each has a unique, nonempty `checkKey` and a display `name`. Diagnostics, command violations and tool failures each carry the producing check's `checkKey`. Counted-exception findings belong to `builtin:sindri`, which also covers graph findings. Evaluating exceptions adds that check to `checkRuns` even when graph checks are disabled. The legacy `checks` array remains the display list printed by the CLI.
+
+Treat keys as opaque strings. Built-in keys are `builtin:<name>`. Command keys are `command:<sha256>:<occurrence>`. Sindri hashes the JSON array of the configured name, argument array and format, with `null` for an omitted format. The one-based occurrence separates identical entries. Moving a distinct entry, changing the run mode or repeating the run keeps its key. Changing the name, arguments or format gives a command a new key.
 
 | Exit | Meaning                                                                                      |
 | ---- | -------------------------------------------------------------------------------------------- |

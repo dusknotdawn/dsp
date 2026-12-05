@@ -129,6 +129,10 @@ The top-level `contract` is the integer `1`. It is independent of `report.schema
 
 Report pushes use the existing report and folded case schemas. Within a report, case keys must be unique. For Sindri, `project`, `name` and `modules` come from `mimir.json`, including each module's `globs`. `sha` and `branch` describe the checkout. `results` is either the Sindri document with `diagnostics`, `commandViolations`, `toolFailures`, `exceptionCount` and `checks`, or its document with an `error` object. See [Sindri output](../sindri/README.md#output-and-exit-codes) for the contents.
 
+A keyed Sindri document adds `checkRuns: [{ checkKey, name }]` and a `checkKey` on each diagnostic, command violation and tool failure. The inventory includes passing checks. Keys are nonempty and unique in the inventory, and each record must reference a key with its display label (`tool` or `name`). Join records by the opaque key. Use `(project, submissionId, checkKey)` to deduplicate retransmissions and `(project, jobId, checkKey)` to identify a check linked to a job.
+
+The contract 1 schema still accepts older documents without keys. A consumer that reads them may match a finding by label when exactly one entry in `checks` has that label. Treat findings with ambiguous or missing matches as unattributed and preserve the original result, or reject the legacy result with an instruction to update the DSP pin. Duplicate names give no reliable way to recover which command produced a finding. Keep any identity derived from a legacy label separate from producer keys.
+
 Omit `ci` for local work. For a CI push, `ciPushMetadata` takes these fields:
 
 - `repository` is the ASCII `owner/name` from `GITHUB_REPOSITORY`, matching `^[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+$`. The client preserves its case on the wire. Mimir validates the value and then lowercases it for lookup and storage.
