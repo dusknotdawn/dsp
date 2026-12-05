@@ -1,6 +1,6 @@
 # Test artifacts
 
-`@dusk/test-artifacts` owns two contracts: the product's `mimir.json` and the report folder each test run writes under `.reports/`. The [reporters](../test-reporters/README.md) write reports through this package. Add it as a `workspace:*` development dependency only where product code reads or writes reports directly.
+`@dusk/test-artifacts` owns the product's `mimir.json`, the report folder each test run writes under `.reports/`, and the payloads clients push to Mimir. The [reporters](../test-reporters/README.md) write reports through this package. Add it as a `workspace:*` development dependency where product code reads, writes or pushes artifacts directly.
 
 ## `mimir.json`
 
@@ -109,4 +109,31 @@ yield * writer.close();
 
 The writer has `append(attempt)`, `attach({ kind, source } | { kind, body, extension })` which returns the attachment path, `error(error)` for a run-level failure, and `close({ interrupted? })`. A call after `close` fails. `openReport` needs `FileSystem` and `Path` and fails with `ReportWriteError` when Git, the filesystem or validation fails.
 
-The exports are `mimirConfig`, `report`, `reportCase`, `attempt`, `attachment`, `reportError`, `reportId`, `reportKind`, `readReport`, `openReport`, `ReportReadError`, `ReportWriteError`, and the types `MimirConfig`, `Report`, `Case`, `Attempt`, `Attachment` and `ReportError`.
+## Push reports and Sindri results
+
+`pushReport(destination, { directory, ci?, follow?, onSnapshot? })` reads and pushes the chosen report directory. Provide `NodeServices.layer` at a Node entry point, as in the `readReport` example. The client returns the final `PushSnapshot` with `status`, `caseCount`, `link` and `pendingAttachments`. With `follow: true`, it reads another snapshot every three seconds while the report says `running`. The client calls the optional `onSnapshot(snapshot)` after it handles that snapshot's attachments. Each pending entry has a `path` and a `message`. The next push of the same report handles the attachments Mimir still lists as pending.
+
+`pushSindriResults(destination, input)` takes the fields of `SindriResultsPush` apart from `contract`. Pass the parsed `--json-file` document as `input.results`. The client validates it and returns an Effect that succeeds with no value. Generate a UUID for each Sindri invocation and keep it with the original result. Reuse that `submissionId` when retrying, including from another process. Mimir can deduplicate retransmissions by project and submission ID. Mimir resolves jobs from GitHub metadata.
+
+Both operations take `destination = { url, apiKey }`. Callers choose what to send and own progress messages and exit status. Transport and payload failures use `PushError`, which carries Mimir's error message and HTTP status when available. `pushReport` can also fail while opening or reading the report. CI can catch these failures and warn, and can warn for pending attachments in a successful snapshot.
+
+### Wire contract 1
+
+The top-level `contract` is the integer `1`. It is independent of `report.schemaVersion`, which versions the on-disk report. Changes to the push contract are additive. On the server, parse the JSON once and inspect `contract` with `pushEnvelope` before decoding the full payload. Use Effect Schema's default excess-property handling for the probe so it accepts an envelope with unrelated fields. Treat a legacy report with no `contract` as below the minimum. Reject a version below the supported minimum with `{ "error": "Update the DSP pin" }`.
+
+| Endpoint                               | JSON request                                                                                             | Success                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `POST /api/reports`                    | `{ contract, report, cases, ci? }` from `reportPush`                                                     | `{ attachments: [{ id, path, contentType, url }] }` from `reportPushResponse` |
+| `POST /api/reports/attachments/stored` | `{ id }` from `attachmentStored`                                                                         | 204                                                                           |
+| `POST /api/sindri-results`             | `{ contract, submissionId, project, name, sha, branch, modules, results, ci? }` from `sindriResultsPush` | 204                                                                           |
+
+Report pushes use the existing report and folded case schemas. Within a report, case keys must be unique. For Sindri, `project`, `name` and `modules` come from `mimir.json`, including each module's `globs`. `sha` and `branch` describe the checkout. `results` is either the Sindri document with `diagnostics`, `commandViolations`, `toolFailures`, `exceptionCount` and `checks`, or its document with an `error` object. See [Sindri output](../sindri/README.md#output-and-exit-codes) for the contents.
+
+Omit `ci` for local work. For a CI push, `ciPushMetadata` takes these fields:
+
+- `repository` is the canonical lowercase ASCII `owner/name`, matching `^[a-z0-9-]+/[a-z0-9._-]+$`. If needed, convert ASCII uppercase in `GITHUB_REPOSITORY` to lowercase before passing it in.
+- `runId` and `attempt` are positive safe JSON integers from `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`.
+- `jobId` is the positive safe JSON integer from `${{ job.check_run_id }}` when available. Otherwise pass `runnerName` from `RUNNER_NAME`. `jobId` takes precedence when both fields are present.
+- `dspPin` is the optional commit SHA of the DSP pin.
+
+The client sends `x-api-key` on Mimir POSTs. For each requested attachment, it checks that the real file is inside the report's `attachments/` directory, sends a signed PUT with the provided `contentType` and then confirms with Mimir using `id`. The PUT carries no Mimir key. Requests reject redirects. An upload or confirmation failure leaves that attachment pending and the client continues with the remaining files.
