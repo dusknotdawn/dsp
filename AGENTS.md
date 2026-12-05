@@ -19,6 +19,17 @@ Test harnesses use only `TEST_DATABASE_URL`. Its role owns the template, can cre
 
 Database self-tests may create or modify only `dusk_shared_test` and its worker copies on localhost:5432. They flush Redis databases from the `REDIS_URL` index upward; point it at a dedicated Redis. Credentials stay outside tracked files. Product owners handle changes in their repositories; shared-package work belongs here.
 
+## CI checks
+
+Expect `ci / gate` and `ci / browser` on PR updates and pushes to `main`. DSP calls the reusable workflow from the same commit, on `ubuntu-24.04-arm`. New PR updates cancel superseded runs.
+
+- `pnpm ci:gate` runs Sindri quality, unit self-tests outside `@dusk/test-reporters`, and database self-tests with disposable Postgres and Redis.
+- `pnpm ci:browser` runs `@dusk/test-reporters` self-tests. The reporter tests run Playwright fixtures in Chromium and use Playwright's ffmpeg to record clips.
+
+Package changes select the changed packages and their dependents. Workspace changes run both checks across the workspace. Markdown-only changes skip dependency installation and all checks inside both jobs.
+
+Callers supply `runner` and `postgres`. With `postgres: true`, each job gets its own loopback services through `TEST_DATABASE_URL` and `REDIS_URL`. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
+
 Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
 
 <!-- BEGIN:turborepo-agent-rules -->
