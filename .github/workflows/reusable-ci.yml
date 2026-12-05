@@ -78,6 +78,19 @@ jobs:
                       echo 'DSP_CI_PNPM_STORE_MISSING=true' >> "$GITHUB_ENV"
                   fi
 
+    db:
+        name: db
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 30
+        services: *test-services
+        steps:
+            - *checkout
+            - *setup-pnpm
+            - *setup-node
+            - *setup-bun
+            - run: pnpm ci:db
+            - *check-pnpm-store
+
     browser:
         name: browser
         runs-on: ${{ inputs.runner }}

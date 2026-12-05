@@ -1,27 +1,28 @@
 {
-    "name": "@dusk/shared-packages",
-    "private": true,
-    "type": "module",
-    "scripts": {
-        "ci:gate": "node scripts/ci.mjs gate",
-        "ci:browser": "node scripts/ci.mjs browser",
-        "check": "turbo check",
-        "fmt": "oxfmt . '!**/.codex/**'",
-        "fmt:check": "oxfmt --check . '!**/.codex/**'",
-        "test:unit": "turbo test:unit",
-        "test:db": "turbo test:db --concurrency=1",
-        "test": "pnpm test:unit && pnpm test:db",
-        "quality": "sindri quality"
-    },
-    "devDependencies": {
-        "@dusk/sindri": "workspace:*",
-        "@types/node": "catalog:",
-        "oxfmt": "catalog:",
-        "turbo": "catalog:"
-    },
-    "engines": {
-        "bun": "1.3.14",
-        "node": ">=26"
-    },
-    "packageManager": "pnpm@12.4.2"
+  "name": "@dusk/shared-packages",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ci:gate": "node scripts/ci.mjs gate",
+    "ci:browser": "node scripts/ci.mjs browser",
+    "check": "turbo check",
+    "fmt": "oxfmt . '!**/.codex/**'",
+    "fmt:check": "oxfmt --check . '!**/.codex/**'",
+    "test:unit": "turbo test:unit",
+    "test:db": "turbo test:db --concurrency=1",
+    "test": "pnpm test:unit && pnpm test:db",
+    "quality": "sindri quality",
+    "ci:db": "node scripts/ci.mjs db"
+  },
+  "devDependencies": {
+    "@dusk/sindri": "workspace:*",
+    "@types/node": "catalog:",
+    "oxfmt": "catalog:",
+    "turbo": "catalog:"
+  },
+  "engines": {
+    "bun": "1.3.14",
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.4.2"
 }

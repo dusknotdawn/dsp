@@ -21,12 +21,13 @@ Database self-tests may create or modify only `dusk_shared_test` and its worker 
 
 ## CI checks
 
-Expect `ci / gate` and `ci / browser` on PR updates and pushes to `main`. DSP calls the reusable workflow from the same commit, on `ubuntu-24.04-arm`. New PR updates cancel superseded runs.
+Expect `ci / gate`, `ci / db` and `ci / browser` on PR updates and pushes to `main`. DSP calls the reusable workflow from the same commit, on `ubuntu-24.04-arm`. New PR updates cancel superseded runs.
 
-- `pnpm ci:gate` runs Sindri quality, unit self-tests outside `@dusk/test-reporters`, and database self-tests with disposable Postgres and Redis.
+- `pnpm ci:gate` runs Sindri quality and unit self-tests outside `@dusk/test-reporters`, with a 20-minute limit.
+- `pnpm ci:db` runs database self-tests with disposable Postgres and Redis, with a 30-minute limit. It runs in parallel with the gate, because serial DB suites outlast the gate's budget and more cores don't shorten them.
 - `pnpm ci:browser` runs `@dusk/test-reporters` self-tests. The reporter tests run Playwright fixtures in Chromium and use Playwright's ffmpeg to record clips.
 
-Package changes select the changed packages and their dependents. Workspace changes run both checks across the workspace. Markdown-only changes skip dependency installation and all checks inside both jobs.
+Package changes select the changed packages and their dependents. Workspace changes run every check across the workspace. Markdown-only changes skip dependency installation and all checks inside every job.
 
 Callers supply `runner` and `postgres`. With `postgres: true`, each job gets its own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
 

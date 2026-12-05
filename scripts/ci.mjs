@@ -33,7 +33,7 @@ function run(command, ...args) {
 }
 
 const job = process.argv[2];
-if (job !== "gate" && job !== "browser")
+if (job !== "gate" && job !== "db" && job !== "browser")
     throw new Error(`Unknown CI job: ${job}`);
 
 const base = comparisonBase();
@@ -63,6 +63,10 @@ if (packageChanges) {
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
     run("pnpm", "exec", "turbo", "test:browser", "--log-order=stream", ...scope);
+} else if (job === "gate") {
+    process.env.NODE_ENV = "test";
+    run("pnpm", "quality");
+    run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
 } else {
     if (process.env.GITHUB_ACTIONS === "true") {
         const database = new URL(process.env.TEST_DATABASE_URL);
@@ -78,7 +82,5 @@ if (job === "browser") {
         process.env.TEST_DATABASE_URL = database.href;
     }
     process.env.NODE_ENV = "test";
-    run("pnpm", "quality");
-    run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
     run("pnpm", "test:db", ...scope);
 }
