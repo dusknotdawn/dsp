@@ -2,15 +2,17 @@ name: CI OIDC claims probe
 
 on:
     pull_request:
-        types: [opened]
+        types: [opened, reopened]
     push:
         branches: [t3/dsp-oidc-claims]
 
-permissions: {}
+permissions:
+    contents: read
 
 jobs:
     ci:
         if: ${{ github.repository == 'dusknotdawn/dsp' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 't3/dsp-oidc-claims')) }}
         permissions:
+            contents: read
             id-token: write
         uses: ./.github/workflows/reusable-ci.yml

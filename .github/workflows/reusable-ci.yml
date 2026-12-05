@@ -3,21 +3,19 @@ name: Reusable CI OIDC claims probe
 on:
     workflow_call:
 
-permissions: {}
-
 jobs:
     gate:
         runs-on: ubuntu-24.04-arm
         timeout-minutes: 5
-        permissions:
-            id-token: write
         steps:
             - name: Print allowlisted OIDC claims
               shell: bash
               run: |
                   node <<'JS'
                   (async () => {
-                      const response = await fetch(process.env.ACTIONS_ID_TOKEN_REQUEST_URL, {
+                      const requestUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+                      requestUrl.searchParams.set("audience", "infisical-ci");
+                      const response = await fetch(requestUrl, {
                           headers: { Authorization: `Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
                       });
                       if (!response.ok) throw new Error();
@@ -34,3 +32,45 @@ jobs:
                       process.exitCode = 1;
                   });
                   JS
+
+    read-only:
+        runs-on: ubuntu-24.04-arm
+        timeout-minutes: 5
+        permissions:
+            contents: read
+        steps:
+            - name: Require no OIDC request token
+              shell: bash
+              run: test -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}"
+            - name: Exercise missing OIDC token locally
+              id: fetch
+              uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+              continue-on-error: true
+              timeout-minutes: 1
+              with:
+                  method: oidc
+                  domain: http://127.0.0.1:1
+                  identity-id: diagnostic-mock
+                  oidc-audience: infisical-ci
+                  project-slug: infra
+                  env-slug: prod
+                  secret-name: MIMIR_CI_INGEST_KEY
+                  include-imports: "false"
+            - name: Limit Mimir key to the CI stage
+              id: mimir-key
+              shell: bash
+              run: |
+                  printf 'MIMIR_CI_INGEST_KEY=\n' >> "$GITHUB_ENV"
+                  if [[ -z "${MIMIR_CI_INGEST_KEY:-}" || "$MIMIR_CI_INGEST_KEY" == *[$'\r\n']* ]]; then
+                      echo '::warning::Mimir ingest key unavailable. CI will continue without submitting results.'
+                  else
+                      printf 'key=%s\n' "$MIMIR_CI_INGEST_KEY" >> "$GITHUB_OUTPUT"
+                  fi
+            - name: Require the stage to run with no key
+              shell: bash
+              env:
+                  FETCH_OUTCOME: ${{ steps.fetch.outcome }}
+                  MIMIR_API_KEY: ${{ steps.mimir-key.outputs.key }}
+              run: |
+                  test "$FETCH_OUTCOME" = failure
+                  test -z "$MIMIR_API_KEY"
