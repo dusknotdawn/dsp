@@ -21,15 +21,16 @@ Database self-tests may create or modify only `dusk_shared_test` and its worker 
 
 ## CI checks
 
-Expect `ci / gate`, `ci / db` and `ci / browser` on PR updates and pushes to `main`. DSP calls the reusable workflow from the same commit, on `ubuntu-24.04-arm`. New PR updates cancel superseded runs.
+Expect `ci / gate`, `ci / db`, `ci / browser shard <i>`, and `ci / browser` on PR updates and pushes to integration branches. Only `ci / browser` reports the combined browser outcome. Draft PRs skip the browser plan, shards, and combined check. Gate and DB still run. Callers must set the `pull_request` types to `[opened, synchronize, reopened, ready_for_review]` so marking a PR ready starts browser checks. DSP calls the reusable workflow from the same commit on `ubuntu-24.04-arm`, with `main` as its integration branch. New PR updates cancel superseded runs.
 
 - `pnpm ci:gate` runs Sindri quality and unit self-tests outside `@dusk/test-reporters`, with a 20-minute limit.
 - `pnpm ci:db` runs database self-tests with disposable Postgres and Redis, with a 30-minute limit. It runs in parallel with the gate, because serial DB suites outlast the gate's budget and more cores don't shorten them.
-- `pnpm ci:browser` runs `@dusk/test-reporters` self-tests. The reporter tests run Playwright fixtures in Chromium and use Playwright's ffmpeg to record clips.
+- `pnpm ci:browser` receives `CI_BROWSER_SHARD=<i>/<N>` and writes its report to `ci-reports/browser-blob/`. Each shard uploads that directory as `browser-blob-<i>` even when tests fail. A missing directory emits a warning. DSP shards the `@dusk/test-reporters` Vitest self-tests, which run Playwright fixtures in Chromium and use Playwright's ffmpeg to record clips.
+- `pnpm ci:browser:merge` receives every artifact's files in `ci-reports/browser-blob/` and writes the browser job summary. Use distinct report filenames across shards because the workflow downloads them into one directory. `ci / browser` fails if the merge script fails or any shard fails, crashes, or gets cancelled.
 
-Package changes select the changed packages and their dependents. Workspace changes run every check across the workspace. Markdown-only changes skip dependency installation and all checks inside every job.
+Package changes select the changed packages and their dependents. Workspace changes run every check across the workspace. Markdown-only changes skip dependency installation and tests. The browser summary records the skips.
 
-Callers supply `runner` and `postgres`. With `postgres: true`, each job gets its own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
+Callers supply `runner` and `postgres`. `browser-shards` defaults to 1 and accepts integers from 1 to 256, the GitHub matrix limit. DSP uses 1. With `postgres: true`, gate, DB, and browser shards each get their own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
 
 Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
 

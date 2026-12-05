@@ -11,6 +11,10 @@ on:
                 description: Start disposable Postgres and Redis for the test fixtures
                 type: boolean
                 required: true
+            browser-shards:
+                description: Number of parallel browser shards
+                type: number
+                default: 1
 
 permissions:
     contents: read
@@ -91,8 +95,37 @@ jobs:
             - run: pnpm ci:db
             - *check-pnpm-store
 
-    browser:
-        name: browser
+    plan:
+        name: browser plan
+        if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+        runs-on: ${{ inputs.runner }}
+        outputs:
+            shards: ${{ steps.shards.outputs.shards }}
+        steps:
+            - id: shards
+              shell: bash
+              env:
+                  BROWSER_SHARDS: ${{ inputs.browser-shards }}
+              run: |
+                  shards=$(jq -cn --argjson count "$BROWSER_SHARDS" '
+                      $count | if . >= 1 and . <= 256 and floor == . then
+                          [range(1; . + 1)]
+                      else
+                          error("browser-shards must be an integer from 1 to 256")
+                      end
+                  ')
+                  echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+    browser-shard:
+        name: browser shard ${{ matrix.shard }}
+        needs: plan
+        if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+        env:
+            CI_BROWSER_SHARD: ${{ matrix.shard }}/${{ inputs.browser-shards }}
         runs-on: ${{ inputs.runner }}
         timeout-minutes: 30
         services: *test-services
@@ -129,3 +162,38 @@ jobs:
                   key: ${{ steps.playwright-cache.outputs.key }}
             - run: pnpm ci:browser
             - *check-pnpm-store
+            - name: Upload browser report
+              if: ${{ always() }}
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: browser-blob-${{ matrix.shard }}
+                  path: ci-reports/browser-blob/
+                  if-no-files-found: warn
+                  include-hidden-files: true
+
+    browser:
+        name: browser
+        needs: browser-shard
+        if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 20
+        steps:
+            - *checkout
+            - *setup-pnpm
+            - *setup-node
+            - *setup-bun
+            - name: Download browser reports
+              uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+              with:
+                  pattern: browser-blob-*
+                  path: ci-reports/browser-blob/
+                  merge-multiple: true
+            - run: pnpm ci:browser:merge
+            - *check-pnpm-store
+            - name: Require every browser shard to pass
+              if: ${{ always() && needs.browser-shard.result != 'success' }}
+              run: |
+                  message='Browser shard jobs concluded with ${{ needs.browser-shard.result }}.'
+                  echo "::error::$message"
+                  printf '\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+                  exit 1
