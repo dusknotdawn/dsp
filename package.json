@@ -11,7 +11,8 @@
         "test:unit": "turbo test:unit",
         "test:db": "turbo test:db --concurrency=1",
         "test": "pnpm test:unit && pnpm test:db",
-        "quality": "sindri quality"
+        "quality": "sindri quality",
+        "ci:db": "node scripts/ci.mjs db"
     },
     "devDependencies": {
         "@dusk/sindri": "workspace:*",

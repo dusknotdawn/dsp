@@ -28,7 +28,7 @@ jobs:
         timeout-minutes: 20
         services: &test-services
             postgres:
-                image: ${{ inputs.postgres && 'postgres:17' || '' }}
+                image: ${{ inputs.postgres && 'postgres:18' || '' }}
                 env:
                     POSTGRES_USER: ci
                     POSTGRES_PASSWORD: ci-local-only
@@ -77,6 +77,19 @@ jobs:
                   if [[ ! -d "$store" ]]; then
                       echo 'DSP_CI_PNPM_STORE_MISSING=true' >> "$GITHUB_ENV"
                   fi
+
+    db:
+        name: db
+        runs-on: ${{ inputs.runner }}
+        timeout-minutes: 30
+        services: *test-services
+        steps:
+            - *checkout
+            - *setup-pnpm
+            - *setup-node
+            - *setup-bun
+            - run: pnpm ci:db
+            - *check-pnpm-store
 
     browser:
         name: browser
