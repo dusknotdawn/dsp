@@ -9,7 +9,8 @@
     },
     "scripts": {
         "check": "tsc --noEmit",
-        "test:unit": "vitest run --config vitest.unit.config.ts"
+        "test:unit": "vitest run --config vitest.unit.config.ts",
+        "test:browser": "playwright install --with-deps chromium && pnpm test:unit"
     },
     "dependencies": {
         "@dusk/test-artifacts": "workspace:*",

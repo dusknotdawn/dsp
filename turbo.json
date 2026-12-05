@@ -8,6 +8,9 @@
         "test:unit": {
             "cache": false
         },
+        "test:browser": {
+            "cache": false
+        },
         "test:db": {
             "cache": false,
             "passThroughEnv": [

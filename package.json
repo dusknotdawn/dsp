@@ -3,6 +3,8 @@
     "private": true,
     "type": "module",
     "scripts": {
+        "ci:gate": "node scripts/ci.mjs gate",
+        "ci:browser": "node scripts/ci.mjs browser",
         "check": "turbo check",
         "fmt": "oxfmt . '!**/.codex/**'",
         "fmt:check": "oxfmt --check . '!**/.codex/**'",
@@ -18,6 +20,7 @@
         "turbo": "catalog:"
     },
     "engines": {
+        "bun": "1.3.14",
         "node": ">=26"
     },
     "packageManager": "pnpm@12.4.2"
