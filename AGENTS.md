@@ -19,6 +19,28 @@ Test harnesses use only `TEST_DATABASE_URL`. Its role owns the template, can cre
 
 Database self-tests may create or modify only `dusk_shared_test` and its worker copies on localhost:5432. They flush Redis databases from the `REDIS_URL` index upward; point it at a dedicated Redis. Credentials stay outside tracked files. Product owners handle changes in their repositories; shared-package work belongs here.
 
+## How we work here
+
+- DSP is internal tooling. Build the smallest change that works, with focused tests. Review for real bugs: wrong behavior, leaked secrets, broken safety rules and crashes. Skip product-grade polish.
+- A change that alters behavior updates the doc that owns that behavior in the same commit or PR. The table below names each owner.
+- Run whole-suite checks such as `pnpm test` once at the end of a large change, not between steps.
+
+## Read before you touch
+
+| Topic                                                                  | Read first                                              |
+| ---------------------------------------------------------------------- | ------------------------------------------------------- |
+| Mounting DSP in a product, commands, test environment                  | [README](README.md)                                     |
+| `sindri quality`, import-graph checks, counted exceptions              | [Sindri](packages/sindri/README.md)                     |
+| `mimir.json`, the `.reports/` folder contract                          | [Test artifacts](packages/test-artifacts/README.md)     |
+| Vitest and Playwright reporters, journeys                              | [Test reporters](packages/test-reporters/README.md)     |
+| Worker databases, Redis claims, table resets, Vitest presets           | [Test DB](packages/test-db/README.md)                   |
+| Request, cookie and TOTP helpers, fakes, SvelteKit test-route guards   | [Test browser](packages/test-browser/README.md)         |
+| Deterministic clock and ID layer                                       | [Test Effect](packages/test-effect/README.md)           |
+| Property checks, replay commands, boundary probes                      | [Test property](packages/test-property/README.md)       |
+| Drizzle and raw SQL on one Effect transaction                          | [Drizzle Effect](packages/drizzle-effect/README.md)     |
+| Agent doctrine shipped to products: stack rules, review, approvability | [Shared agent docs](docs/agent/README.md) and its pages |
+| CI jobs, the reusable workflow, change selection                       | [CI checks](#ci-checks) below                           |
+
 ## CI checks
 
 Expect `ci / gate`, `ci / db` and `ci / browser` on PR updates and pushes to `main`. DSP calls the reusable workflow from the same commit, on `ubuntu-24.04-arm`. New PR updates cancel superseded runs.
