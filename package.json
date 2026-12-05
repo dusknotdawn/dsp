@@ -4,6 +4,7 @@
     "type": "module",
     "scripts": {
         "ci:gate": "node scripts/ci.mjs gate",
+        "ci:unit": "node scripts/ci.mjs unit",
         "ci:browser": "node scripts/ci.mjs browser",
         "ci:browser:merge": "node scripts/ci.mjs browser:merge",
         "check": "turbo check",
