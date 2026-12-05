@@ -2,11 +2,18 @@ import { spawnSync } from "node:child_process";
 import {
     appendFileSync,
     existsSync,
+    mkdtempDisposableSync,
     mkdirSync,
     readdirSync,
     readFileSync,
     writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const apiKey = process.env.MIMIR_API_KEY;
+delete process.env.MIMIR_API_KEY;
 
 const browserReports = "ci-reports/browser-blob";
 const reportJobs = {
@@ -114,8 +121,8 @@ function changedPaths(base) {
 
 function run(command, ...args) {
     const result = spawnSync(command, args, { stdio: "inherit" });
-    if (result.error) throw result.error;
-    if (result.status !== 0) process.exit(result.status ?? 1);
+    if (result.error) console.error(result.error.message);
+    return result.status ?? 1;
 }
 
 function readShard(variable) {
@@ -127,8 +134,17 @@ function readShard(variable) {
     return shard;
 }
 
-function vitestShardArgs(shard) {
-    return shard === "1/1" ? [] : ["--", `--shard=${shard}`, "--passWithNoTests"];
+function vitestArgs(shard) {
+    const reporter = fileURLToPath(new URL("ci-reporter.mjs", import.meta.url));
+    return [
+        "--",
+        "--reporter=default",
+        ...(process.env.GITHUB_ACTIONS === "true"
+            ? ["--reporter=github-actions"]
+            : []),
+        `--reporter=${reporter}`,
+        ...(shard === "1/1" ? [] : [`--shard=${shard}`, "--passWithNoTests"]),
+    ];
 }
 
 const job = process.argv[2];
@@ -169,17 +185,37 @@ if (packageChanges) {
 }
 
 if (report) writeShardResult(report, shard, "failed");
-run("pnpm", "install", "--frozen-lockfile");
+const installStatus = run("pnpm", "install", "--frozen-lockfile");
+if (installStatus !== 0) process.exit(installStatus);
+
+let pushResults;
+if (apiKey) {
+    try {
+        const { startMimirPush } = await import("./ci-mimir.mjs");
+        pushResults = startMimirPush(apiKey);
+    } catch {
+        console.warn("Mimir warning: could not initialize result submission");
+    }
+} else if (process.env.GITHUB_ACTIONS === "true" || process.env.MIMIR_URL) {
+    console.warn("Mimir warning: MIMIR_API_KEY is missing");
+}
+
+let status = 0;
+async function stage(args, sindriFile) {
+    const result = run("pnpm", ...args);
+    status ||= result;
+    await pushResults?.(sindriFile);
+}
+
 if (job === "browser") {
-    run(
-        "pnpm",
+    await stage([
         "exec",
         "turbo",
         "test:browser",
         "--log-order=stream",
         ...scope,
-        ...vitestShardArgs(shard),
-    );
+        ...vitestArgs(shard),
+    ]);
 } else {
     // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
@@ -191,25 +227,41 @@ if (job === "browser") {
         ) {
             throw new Error("DSP requires the disposable CI Postgres service");
         }
-        run("createdb", "--maintenance-db", database.href, "dusk_shared_test");
+        const databaseStatus = run(
+            "createdb",
+            "--maintenance-db",
+            database.href,
+            "dusk_shared_test",
+        );
+        if (databaseStatus !== 0) process.exit(databaseStatus);
         database.pathname = "/dusk_shared_test";
         process.env.TEST_DATABASE_URL = database.href;
     }
     process.env.NODE_ENV = "test";
     if (job === "db") {
-        run("pnpm", "test:db", ...scope, ...vitestShardArgs(shard));
+        await stage([
+            "test:db",
+            "--continue=always",
+            ...scope,
+            ...vitestArgs(shard),
+        ]);
     } else {
-        if (job === "gate") run("pnpm", "quality");
+        if (job === "gate") {
+            using results = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-"));
+            const file = join(results.path, "sindri.json");
+            await stage(["quality", "--json-file", file], file);
+        }
         if (job === "unit" || process.env.CI_UNIT_SHARDED !== "1") {
-            run(
-                "pnpm",
+            await stage([
                 "test:unit",
+                "--continue=always",
                 ...scope,
                 "--filter=!@dusk/test-reporters",
-                ...vitestShardArgs(shard),
-            );
+                ...vitestArgs(shard),
+            ]);
         }
     }
 }
 
-if (report) writeShardResult(report, shard, "passed");
+if (report && status === 0) writeShardResult(report, shard, "passed");
+process.exitCode = status;

@@ -1,6 +1,6 @@
 {
     "workspaces": {
-        ".": { "entry": ["sindri.config.ts"] },
+        ".": { "entry": ["sindri.config.ts", "scripts/ci.test.mjs"] },
         "packages/*": { "entry": ["index.ts", "**/*.test.ts", "test/**/*.ts"] }
     }
 }

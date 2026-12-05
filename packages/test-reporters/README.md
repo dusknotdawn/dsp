@@ -20,7 +20,7 @@ Each run reports into groups declared in `mimir.json`:
 - With no project names, the reporter uses the only group of a matching kind.
 - `{ suite: "<group>" }` names the group explicitly and overrides both.
 
-Every selected group must exist with a kind the runner reports: `unit` or `db` for Vitest, `browser` for Playwright. Selected groups must share one kind. Otherwise the reporter throws `Select groups of one kind in mimir.json. Selected groups: ...` before any test runs. Without `mimir.json` it throws `Could not find mimir.json from <dir>`. An invalid `mimir.json` throws the schema error.
+Every selected group must exist with a kind the runner reports. Vitest supports `unit` and `db` by default, or `browser` with `{ kind: "browser" }` for suites that drive a browser. Playwright supports `browser`. Selected groups must share one kind. Otherwise the reporter throws `Select groups of one kind in mimir.json. Selected groups: ...` before any test runs. Without `mimir.json` it throws `Could not find mimir.json from <dir>`. An invalid `mimir.json` throws the schema error.
 
 `projectRoot` sets the folder that holds `mimir.json` and `.reports/` when it is not an ancestor of the runner's root.
 

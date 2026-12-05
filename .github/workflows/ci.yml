@@ -22,3 +22,6 @@ jobs:
             browser-shards: 1
             unit-shards: 1
             db-shards: 1
+            mimir-url: ${{ vars.MIMIR_URL }}
+        secrets:
+            MIMIR_API_KEY: ${{ secrets.MIMIR_API_KEY }}

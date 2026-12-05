@@ -12,6 +12,8 @@ import {
 
 export type { ReporterOptions } from "./report-run.ts";
 
+type VitestReporterOptions = ReporterOptions & { kind?: "browser" };
+
 export default class VitestReport implements Reporter {
     private context!: Vitest;
     private run: ReportRun | undefined;
@@ -20,9 +22,9 @@ export default class VitestReport implements Reporter {
     private completion: PromiseWithResolvers<void> | undefined;
     private closing = false;
 
-    private readonly options: ReporterOptions;
+    private readonly options: VitestReporterOptions;
 
-    constructor(options: ReporterOptions = {}) {
+    constructor(options: VitestReporterOptions = {}) {
         this.options = options;
     }
 
@@ -67,7 +69,7 @@ export default class VitestReport implements Reporter {
                     : this.context.projects.map(({ name }) => name),
                 files: specs.map(({ moduleId }) => moduleId),
             },
-            ["unit", "db"],
+            this.options.kind === "browser" ? ["browser"] : ["unit", "db"],
         );
         this.completion = Promise.withResolvers();
     }
