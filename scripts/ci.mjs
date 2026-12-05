@@ -62,7 +62,7 @@ if (packageChanges) {
 
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
-    run("pnpm", "exec", "turbo", "test:browser", ...scope);
+    run("pnpm", "exec", "turbo", "test:browser", "--log-order=stream", ...scope);
 } else {
     if (process.env.GITHUB_ACTIONS === "true") {
         const database = new URL(process.env.TEST_DATABASE_URL);
