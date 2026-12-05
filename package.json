@@ -18,7 +18,11 @@
     },
     "devDependencies": {
         "@dusk/sindri": "workspace:*",
+        "@dusk/test-artifacts": "workspace:*",
+        "@dusk/test-reporters": "workspace:*",
+        "@effect/platform-node": "catalog:",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "oxfmt": "catalog:",
         "turbo": "catalog:"
     },

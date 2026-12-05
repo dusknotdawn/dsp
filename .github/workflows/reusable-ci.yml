@@ -23,6 +23,12 @@ on:
                 description: Number of unit test shards. Set to 1 to run unit tests inside gate
                 type: number
                 default: 1
+            mimir-url:
+                description: Optional Mimir ingest URL for the caller's CI scripts
+                type: string
+        secrets:
+            MIMIR_API_KEY:
+                required: false
 
 permissions:
     contents: read
@@ -38,6 +44,8 @@ jobs:
         name: gate
         runs-on: ${{ inputs.runner }}
         timeout-minutes: 20
+        env:
+            CI_UNIT_SHARDED: ${{ inputs.unit-shards > 1 && '1' || '' }}
         services: &test-services
             postgres:
                 image: ${{ inputs.postgres && 'postgres:18' || '' }}
@@ -85,8 +93,11 @@ jobs:
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
             - run: pnpm ci:gate
-              env:
-                  CI_UNIT_SHARDED: ${{ inputs.unit-shards > 1 && '1' || '' }}
+              env: &mimir-env
+                  MIMIR_API_KEY: ${{ secrets.MIMIR_API_KEY }}
+                  MIMIR_URL: ${{ inputs.mimir-url }}
+                  DSP_CI_JOB_ID: ${{ job.check_run_id }}
+                  DSP_PIN: ${{ job.workflow_sha }}
             - &check-pnpm-store
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               name: Check whether the caller populated the pnpm store
@@ -163,6 +174,7 @@ jobs:
                   path: ~/.cache/ms-playwright
                   key: ${{ steps.playwright-cache.outputs.key }}
             - run: pnpm ci:browser
+              env: *mimir-env
             - *check-pnpm-store
             - name: Upload browser report
               if: ${{ always() }}
@@ -279,6 +291,7 @@ jobs:
             - *setup-bun
             - id: shard-tests
               run: pnpm ci:unit
+              env: *mimir-env
             - *check-pnpm-store
             - &record-shard-result
               name: Record shard test result
@@ -404,6 +417,7 @@ jobs:
             - *setup-bun
             - id: shard-tests
               run: pnpm ci:db
+              env: *mimir-env
             - *check-pnpm-store
             - *record-shard-result
             - *upload-shard-results
@@ -439,6 +453,7 @@ jobs:
             - *setup-bun
             - run: pnpm ci:db
               if: ${{ inputs.db-shards == 1 }}
+              env: *mimir-env
             - *check-pnpm-store
             - *download-shard-results
             - *extract-shard-reports

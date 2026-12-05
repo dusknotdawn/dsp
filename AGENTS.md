@@ -54,6 +54,14 @@ Expect `ci / gate`, `ci / db`, `ci / browser-shard (<i>)`, and `ci / browser` on
 
 Package changes select the changed packages and their dependents. Workspace changes run every check across the workspace. Every shard must write at least one report file, even on a Markdown-only skip. Write a result marker with the skip reason when there are no reports. An empty or missing report directory fails the shard. DSP skips dependency installation and tests for Markdown-only changes and writes result markers for the enabled shards.
 
+DSP's gate writes Sindri JSON alongside the human log. Each selected workspace unit or DB suite writes a Mimir report. The browser shard reports the outer `test-reporters-browser` self-test suite. Its nested Playwright fixture reports stay local. The CI script submits Sindri and new report folders after each stage. A failed gate stage still runs the selected unit suites. Submission warnings do not affect stage outcomes or GitHub shard aggregation.
+
+Run `node --test scripts/ci.test.mjs` to check submission and stage outcomes against a loopback receiver.
+
+The reusable workflow accepts an optional `MIMIR_API_KEY` secret and `mimir-url` input. DSP uses the `MIMIR_URL` Actions variable or defaults to `https://mimir.emetaline.com`. It passes the key only to the CI stage steps and removes it from test subprocess environments. Mimir joins by repository, run ID and attempt, and `job.check_run_id` where available. Otherwise it receives `RUNNER_NAME`. `job.workflow_sha` identifies the DSP workflow revision when available.
+
+Set DSP's project-scoped Actions secret after compatible Mimir ingest is live. Use a regular PR to verify job, check and report joins, then a separate draft PR with intentional lint and test failures to verify failure reporting. Close the draft after verification.
+
 Callers supply `runner` and `postgres`. `browser-shards`, `unit-shards`, and `db-shards` default to 1 and accept integers from 1 to 256, the GitHub matrix limit. DSP uses 1 for all three. With `postgres: true`, gate, DB, unit shards, and browser shards each get their own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
 
 Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
