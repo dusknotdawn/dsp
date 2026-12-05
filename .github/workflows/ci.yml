@@ -1,27 +1,16 @@
-name: CI
+name: CI OIDC claims probe
 
 on:
     pull_request:
-        types: [opened, synchronize, reopened, ready_for_review]
+        types: [opened]
     push:
-        branches: [main]
+        branches: [t3/dsp-oidc-claims]
 
-permissions:
-    contents: read
-
-concurrency:
-    group: ci-${{ github.event.pull_request.number || github.run_id }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
 
 jobs:
     ci:
+        if: ${{ github.repository == 'dusknotdawn/dsp' && (github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 't3/dsp-oidc-claims')) }}
+        permissions:
+            id-token: write
         uses: ./.github/workflows/reusable-ci.yml
-        with:
-            runner: ubuntu-24.04-arm
-            postgres: true
-            browser-shards: 1
-            unit-shards: 1
-            db-shards: 1
-            mimir-url: ${{ vars.MIMIR_URL }}
-        secrets:
-            MIMIR_API_KEY: ${{ secrets.MIMIR_API_KEY }}
