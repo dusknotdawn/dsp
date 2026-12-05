@@ -19,4 +19,4 @@ jobs:
         with:
             runner: ubuntu-24.04-arm
             postgres: true
-            browser-shards: 1
+            browser-shards: 2
