@@ -81,21 +81,34 @@ function run(command, ...args) {
     if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+function readShard(variable) {
+    const shard = process.env[variable] ?? "1/1";
+    const [index, count] = shard.split("/").map(Number);
+    if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || index > count) {
+        throw new Error(`Invalid ${variable}: ${shard}`);
+    }
+    return shard;
+}
+
+function vitestShardArgs(shard) {
+    return shard === "1/1" ? [] : ["--", `--shard=${shard}`, "--passWithNoTests"];
+}
+
 const job = process.argv[2];
 if (job === "browser:merge") {
     mergeBrowserResults();
     process.exit(process.exitCode ?? 0);
 }
-if (job !== "gate" && job !== "db" && job !== "browser")
+if (!["gate", "db", "browser", "unit"].includes(job)) {
     throw new Error(`Unknown CI job: ${job}`);
-
-const shard = process.env.CI_BROWSER_SHARD ?? "1/1";
-if (job === "browser") {
-    const [index, count] = shard.split("/").map(Number);
-    if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || index > count) {
-        throw new Error(`Invalid CI_BROWSER_SHARD: ${shard}`);
-    }
 }
+
+const shard =
+    job === "browser"
+        ? readShard("CI_BROWSER_SHARD")
+        : job === "unit"
+          ? readShard("CI_UNIT_SHARD")
+          : "1/1";
 
 const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
@@ -125,8 +138,6 @@ if (packageChanges) {
 if (job === "browser") writeBrowserResult(shard, "failed");
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
-    const shardArgs =
-        shard === "1/1" ? [] : ["--", `--shard=${shard}`, "--passWithNoTests"];
     run(
         "pnpm",
         "exec",
@@ -134,7 +145,7 @@ if (job === "browser") {
         "test:browser",
         "--log-order=stream",
         ...scope,
-        ...shardArgs,
+        ...vitestShardArgs(shard),
     );
     writeBrowserResult(shard, "passed");
 } else {
@@ -153,10 +164,18 @@ if (job === "browser") {
         process.env.TEST_DATABASE_URL = database.href;
     }
     process.env.NODE_ENV = "test";
-    if (job === "gate") {
-        run("pnpm", "quality");
-        run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
-    } else {
+    if (job === "db") {
         run("pnpm", "test:db", ...scope);
+    } else {
+        if (job === "gate") run("pnpm", "quality");
+        if (job === "unit" || process.env.CI_UNIT_SHARDED !== "1") {
+            run(
+                "pnpm",
+                "test:unit",
+                ...scope,
+                "--filter=!@dusk/test-reporters",
+                ...vitestShardArgs(shard),
+            );
+        }
     }
 }
