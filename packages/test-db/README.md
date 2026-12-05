@@ -15,7 +15,7 @@ Add it as a `workspace:*` development dependency.
 ## Environment
 
 - `NODE_ENV=test`.
-- `TEST_DATABASE_URL`: the migrated template. It must be a loopback `postgres://` or `postgresql://` URL with no query or fragment, naming a database whose name has a `test` segment, such as `app_test`. Its role owns the template, can create and drop databases, and can terminate sessions on the template.
+- `TEST_DATABASE_URL`: the migrated template. It must be a loopback `postgres://` or `postgresql://` URL with no query or fragment, naming a database whose name has a `test` segment, such as `app_test`. Its role owns the template, can create and drop databases, and can signal sessions on the template and its worker copies. Grant `pg_signal_backend` if test clients use other non-superuser roles. Postgres may hide query text and state for other roles unless the reset role has `pg_read_all_stats`.
 - `REDIS_URL`: optional. A plaintext `redis://` loopback URL with a database index above zero. Point it at a Redis instance used only for tests, because setup flushes every database it claims.
 - `TEST_DB_LANE`: optional. Letters, digits and underscores. Give each concurrent run that shares a template a distinct lane.
 
@@ -62,7 +62,9 @@ beforeEach(() =>
 
 `resetTestDb` truncates every public table except `keepTables`, with `RESTART IDENTITY CASCADE`, in one transaction. `beforeReset` and `afterReset` run inside that transaction, so a failure rolls back all of it. A cascade into a kept table or another schema fails the reset. Deadlocks retry up to three times.
 
-The reset waits `lockTimeoutMs` (default 15,000) for table locks. On timeout the error lists each blocking session's pid, state and transaction age. A session `idle in transaction` usually means the product leaked a transaction.
+The reset checks the worker-copy name and the database comment set at creation. On a confirmed worker copy it first waits up to one second for table locks, capped by `lockTimeoutMs`. If it times out, it rolls back, then cancels and terminates the other client sessions on that database. It logs each termination with the PID, state, age in seconds and up to 200 characters of the last query. After the sessions disconnect, it retries with `lockTimeoutMs` (default 15,000). A reset on a plain test database waits `lockTimeoutMs` without signalling sessions.
+
+If cleanup or the retry fails, the lock timeout error reports the open transactions and any cleanup failure. A session `idle in transaction` usually means the product leaked a transaction.
 
 ## Lower-level API
 

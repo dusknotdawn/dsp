@@ -1,4 +1,4 @@
-import { Data, Effect, Exit } from "effect";
+import { Clock, Data, Effect, Exit } from "effect";
 
 import {
     openPostgres,
@@ -12,13 +12,14 @@ import {
     TestTargetError,
     type TestTargetInput,
 } from "./target.ts";
+import { isWorkerDatabase } from "./workers.ts";
 
 export type ResetTestDbOptions<E = unknown, R = never> = {
     target?: TestTargetInput;
     keepTables?: readonly string[];
     beforeReset?: (db: TestPostgres) => Effect.Effect<void, E, R>;
     afterReset?: (db: TestPostgres) => Effect.Effect<void, E, R>;
-    /** How long the reset waits for table locks before failing with the blocking sessions. */
+    /** Table lock wait in milliseconds. Worker recovery can start after one second. */
     lockTimeoutMs?: number;
 };
 
@@ -48,40 +49,56 @@ export function resetTestDb<E = never, R = never>(
                     message: "Reset lockTimeoutMs must be finite",
                 });
             const db = yield* openPostgres(target.url);
-            const transaction = Effect.uninterruptibleMask((restore) =>
-                Effect.gen(function* () {
-                    yield* db.query("BEGIN");
-                    yield* Effect.gen(function* () {
-                        yield* restore(
-                            Effect.scoped(
-                                resetTables(db, keep, timeout, options),
+            let canRecover = yield* isWorkerDatabase(db, target.database);
+            const transaction = (wait: number) =>
+                Effect.uninterruptibleMask((restore) =>
+                    Effect.gen(function* () {
+                        yield* db.query("BEGIN");
+                        yield* Effect.gen(function* () {
+                            yield* restore(
+                                Effect.scoped(
+                                    resetTables(db, keep, wait, options),
+                                ),
+                            );
+                            yield* db.query("COMMIT");
+                        }).pipe(
+                            Effect.onExit((exit) =>
+                                Exit.isFailure(exit)
+                                    ? db.query("ROLLBACK").pipe(Effect.orDie)
+                                    : Effect.void,
                             ),
                         );
-                        yield* db.query("COMMIT");
-                    }).pipe(
-                        Effect.onExit((exit) =>
-                            Exit.isFailure(exit)
-                                ? db.query("ROLLBACK").pipe(Effect.orDie)
-                                : Effect.void,
-                        ),
-                    );
-                }),
-            );
-            for (let attempt = 1; ; attempt++) {
-                const result = yield* Effect.result(transaction);
+                    }),
+                );
+            let deadlocks = 0;
+            for (;;) {
+                const wait = canRecover ? Math.min(timeout, 1_000) : timeout;
+                const result = yield* Effect.result(transaction(wait));
                 if (result._tag === "Success") return;
                 const error = result.failure;
-                if (error instanceof ResetLockError)
+                if (error instanceof ResetLockError) {
+                    const transactions = yield* openTransactions(db);
+                    let reason = "";
+                    if (canRecover) {
+                        canRecover = false;
+                        const recovery = yield* Effect.result(
+                            disconnectWorkerSessions(db, target.database),
+                        );
+                        if (recovery._tag === "Success") continue;
+                        reason = `\nWorker session cleanup failed: ${recovery.failure.message}`;
+                    }
                     return yield* new TestTargetError({
-                        message: `Reset timed out waiting for table locks. Open transactions in this database:\n${yield* openTransactions(db)}`,
+                        message: `Reset timed out waiting for table locks. Open transactions in this database:\n${transactions}${reason}`,
                     });
+                }
                 if (
                     !(error instanceof TestPostgresError) ||
-                    error.code !== "40P01" ||
-                    attempt === 3
+                    error.code !== "40P01"
                 )
                     return yield* Effect.fail(error);
-                yield* Effect.sleep(attempt * 50);
+                deadlocks++;
+                if (deadlocks === 3) return yield* Effect.fail(error);
+                yield* Effect.sleep(deadlocks * 50);
             }
         }),
     );
@@ -161,9 +178,16 @@ const resetTables = Effect.fnUntraced(function* <E, R>(
     }
     if (options.beforeReset) yield* options.beforeReset(db);
     if (tables.length) {
-        yield* db.query(
-            `TRUNCATE TABLE ${(yield* tableIdentifiers(tables)).join(", ")} RESTART IDENTITY CASCADE`,
-        );
+        // RESTART IDENTITY also locks each owned sequence, which a stale peer can hold after nextval().
+        yield* db
+            .query(
+                `TRUNCATE TABLE ${(yield* tableIdentifiers(tables)).join(", ")} RESTART IDENTITY CASCADE`,
+            )
+            .pipe(
+                Effect.mapError((error) =>
+                    error.code === "55P03" ? new ResetLockError() : error,
+                ),
+            );
     }
     if (options.afterReset) yield* options.afterReset(db);
 });
@@ -189,3 +213,77 @@ const openTransactions = Effect.fnUntraced(function* (db: TestPostgres) {
               .join("\n")
         : "none still open";
 });
+
+// Postgres can hide the backend type for sessions owned by another role.
+const workerSessions = `datname = $1 AND datname = current_database()
+    AND pid <> pg_backend_pid()
+    AND (backend_type = 'client backend' OR (backend_type IS NULL AND usename IS NOT NULL))`;
+
+const disconnectWorkerSessions = Effect.fnUntraced(function* (
+    db: TestPostgres,
+    database: string,
+) {
+    const { rows } = yield* db
+        .query<{
+            pid: number;
+            started: string | null;
+            state: string | null;
+            seconds: number | null;
+            query: string | null;
+        }>(
+            `SELECT pid, backend_start::text AS started, state, left(query, 200) AS query,
+                extract(epoch FROM now() - coalesce(xact_start, query_start, backend_start))::int AS seconds,
+                pg_cancel_backend(pid)
+           FROM pg_stat_activity WHERE ${workerSessions}`,
+            [database],
+        )
+        .pipe(Effect.mapError(signalError("pg_cancel_backend")));
+    if (!rows.length) return;
+
+    for (const { started, pid, state, seconds, query } of rows) {
+        const { rows: signalled } = yield* db
+            .query<{ terminated: boolean }>(
+                `SELECT pg_terminate_backend(pid) AS terminated
+               FROM pg_stat_activity WHERE ${workerSessions}
+                AND pid = $2 AND backend_start IS NOT DISTINCT FROM $3::timestamptz`,
+                [database, pid, started],
+            )
+            .pipe(
+                Effect.mapError(
+                    signalError(`pg_terminate_backend for pid ${pid}`),
+                ),
+            );
+        if (signalled[0]?.terminated)
+            console.warn(`[test-db] Terminated backend on ${database}`, {
+                pid,
+                state,
+                seconds,
+                query,
+            });
+    }
+
+    const pids = rows.map(({ pid }) => pid);
+    const deadline = (yield* Clock.currentTimeMillis) + 5_000;
+    for (;;) {
+        const { rows: remaining } = yield* db.query<{ pid: number }>(
+            `SELECT pid FROM pg_stat_activity WHERE ${workerSessions} AND pid = ANY($2::int[])`,
+            [database, pids],
+        );
+        if (!remaining.length) return;
+        if ((yield* Clock.currentTimeMillis) >= deadline)
+            return yield* new TestTargetError({
+                message: `Backends still connected after 5s: ${remaining.map(({ pid }) => pid).join(", ")}`,
+            });
+        yield* Effect.sleep(50);
+    }
+});
+
+function signalError(operation: string) {
+    return (error: TestPostgresError) =>
+        new TestTargetError({
+            message:
+                error.code === "42501"
+                    ? `${operation} denied. The reset role needs permission to signal the worker's backends.`
+                    : `${operation}: ${error.message}`,
+        });
+}

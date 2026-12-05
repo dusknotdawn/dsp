@@ -36,6 +36,22 @@ type DatabaseGrant = {
     grantable: boolean;
 };
 
+const workerCopyComment = "dusk-test-db worker copy";
+
+export const isWorkerDatabase = Effect.fnUntraced(function* (
+    db: TestPostgres,
+    database: string,
+) {
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*_[a-zA-Z0-9_]+_w[1-9]\d*$/.test(database))
+        return false;
+    const { rows } = yield* db.query<{ worker: boolean }>(
+        `SELECT shobj_description(oid, 'pg_database') = $2 AS worker
+           FROM pg_database WHERE datname = $1 AND datname = current_database()`,
+        [database, workerCopyComment],
+    );
+    return rows[0]?.worker === true;
+});
+
 function quoteRole(role: string): string {
     return `"${role.replaceAll('"', '""')}"`;
 }
@@ -256,6 +272,7 @@ const copyTemplate = Effect.fnUntraced(function* (
             () =>
                 db.query(`DROP DATABASE ${copy} WITH (FORCE)`).pipe(Effect.orDie),
         ).pipe(Scope.provide(copiesScope));
+        yield* db.query(`COMMENT ON DATABASE ${copy} IS '${workerCopyComment}'`);
         yield* db.query(`REVOKE ALL ON DATABASE ${copy} FROM PUBLIC, ${owner}`);
         for (const grant of grants) {
             const grantee = grant.isPublic
