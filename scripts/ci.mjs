@@ -63,11 +63,8 @@ if (packageChanges) {
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
     run("pnpm", "exec", "turbo", "test:browser", "--log-order=stream", ...scope);
-} else if (job === "gate") {
-    process.env.NODE_ENV = "test";
-    run("pnpm", "quality");
-    run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
 } else {
+    // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
         const database = new URL(process.env.TEST_DATABASE_URL);
         if (
@@ -82,5 +79,10 @@ if (job === "browser") {
         process.env.TEST_DATABASE_URL = database.href;
     }
     process.env.NODE_ENV = "test";
-    run("pnpm", "test:db", ...scope);
+    if (job === "gate") {
+        run("pnpm", "quality");
+        run("pnpm", "test:unit", ...scope, "--filter=!@dusk/test-reporters");
+    } else {
+        run("pnpm", "test:db", ...scope);
+    }
 }
