@@ -59,6 +59,7 @@ function fixture(config: Record<string, unknown>, files: Record<string, string>)
     return {
         git,
         write,
+        read: (file: string) => readFileSync(join(root, file), "utf8"),
         run(...flags: string[]) {
             const log = join(root, ".git", "quality.log");
             const fd = openSync(log, "w");
@@ -252,6 +253,147 @@ test("reports a command that cannot start or dies by signal as a tool failure", 
     expect(failure.output).toContain("Tool failure [signal]");
 });
 
+test("writes parsed command failures to JSON while printing human output", () => {
+    const repo = fixture(
+        {
+            quality: {
+                commands: [
+                    {
+                        name: "types",
+                        format: "tsc",
+                        command: [
+                            "node",
+                            "-e",
+                            `console.log(process.cwd() + '/src/types.ts(4,8): error TS2322: Wrong type\\n  Expected a string.');
+                            console.error('error TS5083: Cannot read file.');
+                            process.exit(2)`,
+                        ],
+                    },
+                    {
+                        name: "app",
+                        format: "svelte-check",
+                        command: [
+                            "node",
+                            "-e",
+                            `console.log('123 START ' + JSON.stringify(process.cwd() + '/app'));
+                            console.log('124 ' + JSON.stringify({
+                                type: 'WARNING',
+                                filename: 'src/Example.svelte',
+                                start: { line: 0, character: 2 },
+                                message: 'Unexpected "prop"\\nUse another.',
+                                code: 'unused-export-let',
+                            }));
+                            process.exit(1)`,
+                        ],
+                    },
+                    {
+                        name: "unknown",
+                        command: [
+                            "node",
+                            "-e",
+                            "console.error('unparsed: ' + 'é'.repeat(40_000)); process.exit(7)",
+                        ],
+                    },
+                    {
+                        name: "warning-only",
+                        format: "svelte-check",
+                        command: [
+                            "node",
+                            "-e",
+                            `console.log('123 START ' + JSON.stringify(process.cwd()));
+                            console.log('124 {"type":"WARNING","filename":"src/types.ts","start":{"line":0,"character":0},"message":"Ignored on success"}')`,
+                        ],
+                    },
+                ],
+            },
+        },
+        { "src/types.ts": "export {};\n" },
+    );
+    const file = ".git/results/sindri.json";
+    const run = repo.run("--json-file", file);
+    expect(run.code, run.output.slice(0, 1000)).toBe(1);
+    expect(run.output).toContain("src/types.ts:4:8 [types/TS2322] Wrong type");
+    const report: { commandViolations: { name: string; output: string }[] } =
+        JSON.parse(repo.read(file));
+    const commandDiagnostics = [
+        {
+            tool: "app",
+            rule: "unused-export-let",
+            file: "app/src/Example.svelte",
+            line: 1,
+            column: 3,
+            message: 'Unexpected "prop"\nUse another.',
+        },
+        {
+            tool: "types",
+            rule: "TS2322",
+            file: "src/types.ts",
+            line: 4,
+            column: 8,
+            message: "Wrong type\n  Expected a string.",
+        },
+    ];
+    expect(report).toMatchObject({
+        diagnostics: expect.arrayContaining(commandDiagnostics),
+        commandViolations: [
+            { name: "types", code: 2, output: "error TS5083: Cannot read file." },
+            { name: "app", code: 1, output: "" },
+            {
+                name: "unknown",
+                code: 7,
+                output: expect.stringMatching(
+                    /^unparsed: é+\n\[output truncated\]$/,
+                ),
+            },
+        ],
+        toolFailures: [],
+    });
+    expect(report).not.toMatchObject({
+        diagnostics: expect.arrayContaining([{ tool: "warning-only" }]),
+    });
+    const raw = report.commandViolations.find(({ name }) => name === "unknown");
+    expect(raw?.output).toSatisfy(
+        (output: unknown) =>
+            typeof output === "string" && Buffer.byteLength(output) <= 64 * 1024,
+    );
+    const combinedFile = ".git/results/combined.json";
+    const json = repo.run("--json", "--json-file", combinedFile);
+    expect(json.code).toBe(1);
+    expect(JSON.parse(json.output)).toEqual(report);
+    expect(JSON.parse(repo.read(combinedFile))).toEqual(report);
+
+    for (const mode of ["--changed", "--staged"]) {
+        const partial = repo.run(mode, "--json");
+        expect(partial.code).toBe(1);
+        expect(JSON.parse(partial.output)).toMatchObject({
+            diagnostics: commandDiagnostics,
+            commandViolations: [
+                { name: "types" },
+                { name: "app" },
+                { name: "unknown" },
+            ],
+        });
+    }
+});
+
+test("writes a mode usage error to stdout and replaces the requested JSON file", () => {
+    const repo = fixture({}, {});
+    const file = ".git/result.json";
+    repo.write(file, "{}\n");
+
+    const run = repo.run("--changed", "--staged", "--json", "--json-file", file);
+
+    expect(run.code).toBe(2);
+    const result: unknown = JSON.parse(run.output);
+    expect(result).toEqual({
+        error: {
+            code: "USAGE_ERROR",
+            message: "--changed and --staged cannot be combined",
+        },
+    });
+    expect(JSON.parse(repo.read(file))).toEqual(result);
+});
+
 test("configuration errors name the bad field", () => {
     const repo = fixture(
         { quality: { commands: [{ name: "broken", command: [] }] } },
@@ -261,4 +403,9 @@ test("configuration errors name the bad field", () => {
     expect(run.code, run.output).toBe(2);
     expect(run.output).toContain('"code":"CONFIG_ERROR"');
     expect(run.output).toContain('"path":"quality.commands[0].command[0]"');
+    const file = ".git/result.json";
+    const human = repo.run("--json-file", file);
+    expect(human.code).toBe(2);
+    expect(human.output).toContain("quality.commands[0].command[0]");
+    expect(JSON.parse(repo.read(file))).toEqual(JSON.parse(run.output));
 });

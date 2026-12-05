@@ -1,6 +1,7 @@
 import { Effect, type FileSystem } from "effect";
 import picomatch from "picomatch";
 
+import { commandFailure } from "./command-diagnostics.ts";
 import { runCommand } from "./command.ts";
 import { ConfigError } from "./config-error.ts";
 import type { Diagnostic } from "./config.ts";
@@ -58,8 +59,9 @@ export const runQuality = Effect.fnUntraced(function* (
             : []),
     ];
     const commands = (config.quality.commands ?? []).map(
-        ({ name, command: [executable, ...args] }) => ({
+        ({ name, format, command: [executable, ...args] }) => ({
             name,
+            format,
             task: runCommand(executable, args, { cwd: root }),
         }),
     );
@@ -75,12 +77,13 @@ export const runQuality = Effect.fnUntraced(function* (
                     })),
                 ),
             ),
-            ...commands.map(({ name, task }) =>
+            ...commands.map(({ name, format, task }) =>
                 task.pipe(
                     Effect.result,
                     Effect.map((result) => ({
                         kind: "command" as const,
                         name,
+                        format,
                         result,
                     })),
                 ),
@@ -89,10 +92,12 @@ export const runQuality = Effect.fnUntraced(function* (
         { concurrency: 4 },
     );
     const diagnostics: Diagnostic[] = [];
+    const commandDiagnostics: Diagnostic[] = [];
     const commandViolations: { name: string; code: number; output: string }[] =
         [];
     const toolFailures: { tool: string; message: string }[] = [];
-    for (const { kind, name, result } of settled) {
+    for (const item of settled) {
+        const { kind, name, result } = item;
         if (result._tag === "Failure") {
             const error = result.failure;
             if (error instanceof SourceConfigError)
@@ -105,28 +110,26 @@ export const runQuality = Effect.fnUntraced(function* (
             toolFailures.push({ tool: name, message: error.message });
         } else if (kind === "analyzer") {
             diagnostics.push(...result.success);
-        } else if (kind === "command") {
-            const { code, stdout, stderr } = result.success;
-            if (code !== 0)
-                commandViolations.push({
-                    name,
-                    code,
-                    output: [stdout.trim(), stderr.trim()]
-                        .filter(Boolean)
-                        .join("\n"),
-                });
+        } else if (result.success.code !== 0) {
+            const failure = commandFailure(
+                root,
+                name,
+                item.format,
+                result.success,
+            );
+            commandDiagnostics.push(...failure.diagnostics);
+            commandViolations.push(failure.violation);
         }
     }
     const exceptions = config.quality.exceptions ?? [];
-    // Every tool sees every file, so exceptions apply to the whole result
-    // first; a partial run then only narrows what it reports.
+    // Apply exceptions before narrowing analyzer findings to the selected files.
     const findings = applyExceptions(
         diagnostics.sort(locationOrder),
         exceptions,
         (rule) => !toolFailures.some(({ tool }) => tool === rule.split("/")[0]),
     ).filter((item) => !partial || selectedSet.has(item.file));
     return {
-        diagnostics: findings.sort(locationOrder),
+        diagnostics: [...findings, ...commandDiagnostics].sort(locationOrder),
         commandViolations,
         toolFailures,
         exceptionCount: exceptions.length,

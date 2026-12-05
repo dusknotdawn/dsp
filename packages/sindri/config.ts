@@ -38,6 +38,9 @@ export const qualityConfigSchema = Schema.Struct({
         Schema.Array(
             Schema.Struct({
                 name: configText,
+                format: Schema.optionalKey(
+                    Schema.Literals(["tsc", "svelte-check"]),
+                ),
                 command: Schema.NonEmptyArray(Schema.String).check(
                     Schema.makeFilter(
                         (command) =>
@@ -58,6 +61,7 @@ export interface Diagnostic {
     rule: string;
     file: string;
     line: number;
+    column?: number;
     message: string;
     importChain?: string[];
 }
