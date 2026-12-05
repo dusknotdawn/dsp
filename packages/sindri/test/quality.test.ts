@@ -138,6 +138,48 @@ test("suppresses up to the exception count and reports a stale count", () => {
     expect(run.output).toContain("covers 2, found 1");
 });
 
+test("attributes stale exceptions without graph checks or a working same-name command", () => {
+    const repo = fixture(
+        {
+            quality: {
+                commands: [
+                    {
+                        name: "oxlint",
+                        command: ["sindri-test-unavailable-executable"],
+                    },
+                ],
+                exceptions: [
+                    {
+                        rule: "oxlint/eslint/no-debugger",
+                        files: { "clean.ts": 1 },
+                        reason: "Existing debugger statement",
+                    },
+                ],
+            },
+        },
+        { "clean.ts": "export {};\n" },
+    );
+    const run = repo.run("--json");
+    expect(run.code, run.output).toBe(2);
+    expect(JSON.parse(run.output)).toMatchObject({
+        diagnostics: expect.arrayContaining([
+            expect.objectContaining({
+                checkKey: "builtin:sindri",
+                tool: "sindri",
+                rule: "exception-count",
+                file: "clean.ts",
+            }),
+        ]),
+        checkRuns: expect.arrayContaining([
+            {
+                checkKey: "builtin:sindri",
+                name: "sindri",
+            },
+        ]),
+        checks: ["oxfmt", "oxlint", "knip", "oxlint"],
+    });
+});
+
 test("changed and staged filter graph, Knip, formatter and linter findings", () => {
     const config = {
         source: {
@@ -334,7 +376,11 @@ test("writes parsed command failures to JSON while printing human output", () =>
         },
     ];
     expect(report).toMatchObject({
-        diagnostics: expect.arrayContaining(commandDiagnostics),
+        diagnostics: expect.arrayContaining(
+            commandDiagnostics.map((diagnostic) =>
+                expect.objectContaining(diagnostic),
+            ),
+        ),
         commandViolations: [
             { name: "types", code: 2, output: "error TS5083: Cannot read file." },
             { name: "app", code: 1, output: "" },
@@ -349,7 +395,9 @@ test("writes parsed command failures to JSON while printing human output", () =>
         toolFailures: [],
     });
     expect(report).not.toMatchObject({
-        diagnostics: expect.arrayContaining([{ tool: "warning-only" }]),
+        diagnostics: expect.arrayContaining([
+            expect.objectContaining({ tool: "warning-only" }),
+        ]),
     });
     const raw = report.commandViolations.find(({ name }) => name === "unknown");
     expect(raw?.output).toSatisfy(

@@ -1,4 +1,8 @@
-import { writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
     pushEnvelope,
@@ -6,6 +10,7 @@ import {
     pushSindriResults,
     report,
     reportPush,
+    sindriResultsPush,
     type PushSnapshot,
 } from "@dusk/test-artifacts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -195,7 +200,7 @@ const sindriReport = {
     ],
     toolFailures: [{ tool: "knip", message: "Broken config" }],
     exceptionCount: 1,
-    checks: ["typecheck", "knip"],
+    checks: ["typecheck", "typecheck", "knip"],
 };
 const sindriError = {
     error: {
@@ -232,6 +237,161 @@ it("sends both Sindri result shapes and retains the caller's ID and CI metadata 
         { ...input, contract: 1 },
         { ...local, contract: 1 },
     ]);
+});
+
+it("pushes distinct Sindri checks whose findings stay attached when commands are reordered", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sindri-push-test-"));
+    const cli = fileURLToPath(new URL("../sindri/cli.ts", import.meta.url));
+    const git = spawnSync("git", ["init", "--quiet"], { cwd: root });
+    const output = join(root, ".git", "sindri.json");
+    const command = (file: string, code: number) => ({
+        name: "oxlint",
+        format: "tsc",
+        command: [
+            process.execPath,
+            "-e",
+            `console.log('${file}(1,2): error TS2322: Wrong type');
+console.error('Raw failure ${code}'); process.exit(${code})`,
+        ],
+    });
+    const first = command("z.ts", 2);
+    const second = command("a.ts", 3);
+    const broken = {
+        name: "oxlint",
+        command: ["sindri-push-test-unavailable-executable"],
+    };
+    const clean = {
+        name: "oxlint",
+        command: [process.execPath, "-e", ""],
+    };
+    try {
+        expect(git.status, git.stderr?.toString()).toBe(0);
+        const files = {
+            "package.json": '{"name":"fixture","type":"module"}\n',
+            "knip.json":
+                '{"entry":["**/*.ts"],"project":["**/*.ts"],"typescript":false}\n',
+            "a.ts": "export {};\n",
+            "z.ts": "debugger;\n",
+            ".oxlintrc.json": '{"rules":{"eslint/no-debugger":"error"}}\n',
+        };
+        for (const [file, contents] of Object.entries(files))
+            writeFileSync(join(root, file), contents);
+
+        const evaluate = (commands: object[]) => {
+            writeFileSync(
+                join(root, "sindri.config.ts"),
+                `export default ${JSON.stringify({ project: { name: "fixture" }, quality: { commands } }, null, 2)};\n`,
+            );
+            const args = ["quality", "--json-file", output];
+            const result = spawnSync("bun", [cli, ...args], {
+                cwd: root,
+                encoding: "utf8",
+                timeout: 10_000,
+            });
+            expect(result.error).toBeUndefined();
+            expect(result.status, result.stdout + result.stderr).toBe(2);
+            const results: unknown = JSON.parse(readFileSync(output, "utf8"));
+            return results;
+        };
+        const results = evaluate([first, second, broken, clean, clean]);
+        const input = { ...sindriMetadata, results };
+        const bodies: unknown[] = [];
+        vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            bodies.push(await new Request(url, init).json());
+            return new Response(null, { status: 204 });
+        });
+        await Effect.runPromise(pushSindriResults(destination, input));
+        expect(bodies).toEqual([{ ...input, contract: 1 }]);
+        const decode = Schema.decodeUnknownSync(sindriResultsPush.fields.results);
+        const report = decode(results);
+        const repeatedReport = decode(
+            evaluate([second, clean, clean, broken, first]),
+        );
+        if ("error" in report) throw new Error(report.error.message);
+        if ("error" in repeatedReport)
+            throw new Error(repeatedReport.error.message);
+        expect(repeatedReport.diagnostics).toEqual(report.diagnostics);
+        expect(repeatedReport.toolFailures).toEqual(report.toolFailures);
+        expect(repeatedReport.commandViolations).toEqual(
+            [...report.commandViolations].reverse(),
+        );
+        const checks = report.checkRuns ?? [];
+        expect(checks.map(({ name }) => name)).toEqual(report.checks);
+        expect(new Set(checks.map(({ checkKey }) => checkKey)).size).toBe(8);
+        expect(repeatedReport.checkRuns).toHaveLength(checks.length);
+        expect(repeatedReport.checkRuns).toEqual(
+            expect.arrayContaining([...checks]),
+        );
+        const [, lint, , firstCheck, secondCheck, brokenCheck] = checks;
+        if (!lint || !firstCheck || !secondCheck || !brokenCheck)
+            throw new Error("Missing check in the inventory");
+        const diagnostics = report.diagnostics
+            .filter(({ tool }) => tool === "oxlint")
+            .map(({ file, rule, checkKey }) => [file, rule, checkKey]);
+        expect(diagnostics).toHaveLength(3);
+        expect(diagnostics).toEqual(
+            expect.arrayContaining([
+                ["a.ts", "TS2322", secondCheck.checkKey],
+                ["z.ts", "TS2322", firstCheck.checkKey],
+                ["z.ts", "eslint/no-debugger", lint.checkKey],
+            ]),
+        );
+        expect(report.commandViolations).toEqual([
+            {
+                name: "oxlint",
+                code: 2,
+                output: "Raw failure 2",
+                checkKey: firstCheck.checkKey,
+            },
+            {
+                name: "oxlint",
+                code: 3,
+                output: "Raw failure 3",
+                checkKey: secondCheck.checkKey,
+            },
+        ]);
+        expect(report.toolFailures).toEqual([
+            {
+                tool: "oxlint",
+                message: "Cannot start sindri-push-test-unavailable-executable",
+                checkKey: brokenCheck.checkKey,
+            },
+        ]);
+    } finally {
+        rmSync(root, { force: true, recursive: true });
+    }
+}, 20_000);
+
+it("rejects duplicate check keys and findings with missing or unrelated keys", () => {
+    const schema = sindriResultsPush.fields.results;
+    const check = { name: "typecheck", checkKey: "command:one" };
+    const diagnostic = sindriReport.diagnostics[0];
+    const report = { ...sindriReport, commandViolations: [], toolFailures: [] };
+    const keyedReport = {
+        ...report,
+        checkRuns: [check],
+        diagnostics: [{ ...diagnostic, checkKey: check.checkKey }],
+    };
+    expect(Schema.is(schema)(keyedReport)).toBe(true);
+    for (const results of [
+        { ...keyedReport, checkRuns: [check, check] },
+        { ...report, checkRuns: [check] },
+        {
+            ...report,
+            checkRuns: [check],
+            diagnostics: [{ ...diagnostic, checkKey: "command:two" }],
+        },
+        {
+            ...report,
+            checkRuns: [check],
+            diagnostics: [
+                { ...diagnostic, checkKey: check.checkKey, tool: "knip" },
+            ],
+        },
+        { ...report, diagnostics: [{ ...diagnostic, checkKey: check.checkKey }] },
+    ]) {
+        expect(Schema.is(schema)(results)).toBe(false);
+    }
 });
 
 it("rejects malformed CI metadata before sending and reports Mimir response errors", async () => {

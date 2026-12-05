@@ -1,10 +1,12 @@
+import { createHash } from "node:crypto";
+
 import { Effect, type FileSystem } from "effect";
 import picomatch from "picomatch";
 
 import { commandFailure } from "./command-diagnostics.ts";
 import { runCommand } from "./command.ts";
 import { ConfigError } from "./config-error.ts";
-import type { Diagnostic } from "./config.ts";
+import type { Diagnostic, KeyedDiagnostic } from "./config.ts";
 import type { SindriContext } from "./contracts.ts";
 import { applyExceptions } from "./exceptions.ts";
 import { selectFiles, workingFiles } from "./file-selection.ts";
@@ -16,6 +18,8 @@ const locationOrder = (a: Diagnostic, b: Diagnostic) =>
     a.file.localeCompare(b.file) ||
     a.line - b.line ||
     a.rule.localeCompare(b.rule);
+
+const sindriCheck = { name: "sindri", checkKey: "builtin:sindri" };
 
 export const runQuality = Effect.fnUntraced(function* (
     { root, file: configFile, config }: SindriContext,
@@ -58,12 +62,22 @@ export const runQuality = Effect.fnUntraced(function* (
               ]
             : []),
     ];
+    const occurrences = new Map<string, number>();
     const commands = (config.quality.commands ?? []).map(
-        ({ name, format, command: [executable, ...args] }) => ({
-            name,
-            format,
-            task: runCommand(executable, args, { cwd: root }),
-        }),
+        ({ name, format, command }) => {
+            const digest = createHash("sha256")
+                .update(JSON.stringify([name, command, format ?? null]))
+                .digest("hex");
+            const occurrence = (occurrences.get(digest) ?? 0) + 1;
+            occurrences.set(digest, occurrence);
+            const [executable, ...args] = command;
+            return {
+                name,
+                checkKey: `command:${digest}:${occurrence}`,
+                format,
+                task: runCommand(executable, args, { cwd: root }),
+            };
+        },
     );
     const settled = yield* Effect.all(
         [
@@ -73,16 +87,18 @@ export const runQuality = Effect.fnUntraced(function* (
                     Effect.map((result) => ({
                         kind: "analyzer" as const,
                         name,
+                        checkKey: `builtin:${name}`,
                         result,
                     })),
                 ),
             ),
-            ...commands.map(({ name, format, task }) =>
+            ...commands.map(({ name, checkKey, format, task }) =>
                 task.pipe(
                     Effect.result,
                     Effect.map((result) => ({
                         kind: "command" as const,
                         name,
+                        checkKey,
                         format,
                         result,
                     })),
@@ -91,13 +107,18 @@ export const runQuality = Effect.fnUntraced(function* (
         ],
         { concurrency: 4 },
     );
-    const diagnostics: Diagnostic[] = [];
-    const commandDiagnostics: Diagnostic[] = [];
-    const commandViolations: { name: string; code: number; output: string }[] =
+    const diagnostics: KeyedDiagnostic[] = [];
+    const commandDiagnostics: KeyedDiagnostic[] = [];
+    const commandViolations: {
+        checkKey: string;
+        name: string;
+        code: number;
+        output: string;
+    }[] = [];
+    const toolFailures: { checkKey: string; tool: string; message: string }[] =
         [];
-    const toolFailures: { tool: string; message: string }[] = [];
     for (const item of settled) {
-        const { kind, name, result } = item;
+        const { kind, name, checkKey, result } = item;
         if (result._tag === "Failure") {
             const error = result.failure;
             if (error instanceof SourceConfigError)
@@ -107,9 +128,10 @@ export const runQuality = Effect.fnUntraced(function* (
                     error.path,
                     error,
                 );
-            toolFailures.push({ tool: name, message: error.message });
+            toolFailures.push({ checkKey, tool: name, message: error.message });
         } else if (kind === "analyzer") {
-            diagnostics.push(...result.success);
+            for (const diagnostic of result.success)
+                diagnostics.push({ ...diagnostic, checkKey });
         } else if (result.success.code !== 0) {
             const failure = commandFailure(
                 root,
@@ -117,8 +139,9 @@ export const runQuality = Effect.fnUntraced(function* (
                 item.format,
                 result.success,
             );
-            commandDiagnostics.push(...failure.diagnostics);
-            commandViolations.push(failure.violation);
+            for (const diagnostic of failure.diagnostics)
+                commandDiagnostics.push({ ...diagnostic, checkKey });
+            commandViolations.push({ ...failure.violation, checkKey });
         }
     }
     const exceptions = config.quality.exceptions ?? [];
@@ -126,13 +149,20 @@ export const runQuality = Effect.fnUntraced(function* (
     const findings = applyExceptions(
         diagnostics.sort(locationOrder),
         exceptions,
-        (rule) => !toolFailures.some(({ tool }) => tool === rule.split("/")[0]),
+        (rule) =>
+            !toolFailures.some(
+                ({ checkKey }) => checkKey === `builtin:${rule.split("/")[0]}`,
+            ),
+        sindriCheck.checkKey,
     ).filter((item) => !partial || selectedSet.has(item.file));
+    const checkRuns = settled.map(({ name, checkKey }) => ({ name, checkKey }));
+    if (exceptions.length > 0 && !graphEnabled) checkRuns.push(sindriCheck);
     return {
         diagnostics: [...findings, ...commandDiagnostics].sort(locationOrder),
         commandViolations,
         toolFailures,
         exceptionCount: exceptions.length,
         checks: settled.map(({ name }) => name),
+        checkRuns,
     };
 });
