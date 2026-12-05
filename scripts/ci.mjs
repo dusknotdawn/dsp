@@ -25,8 +25,9 @@ const reportJobs = {
 function writeShardResult(report, shard, result) {
     mkdirSync(report.directory, { recursive: true });
     if (report.summary) {
+        const [index] = shard.split("/");
         writeFileSync(
-            `${report.directory}/summary.md`,
+            `${report.directory}/shard-${index}.md`,
             `## DB shard ${shard}\n\n${result}\n`,
         );
     } else {
