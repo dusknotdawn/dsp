@@ -167,3 +167,54 @@ it("recovers a reset from a stale worker session and leaves other databases conn
         warn.mockRestore();
     }
 });
+
+it("recovers a reset when a stale worker session holds only the identity sequence", async () => {
+    const warn = vi.spyOn(console, "warn");
+    try {
+        await Effect.runPromise(
+            Effect.scoped(
+                Effect.gen(function* () {
+                    const { database } = yield* readTestWorker;
+                    const blocker = yield* openPostgres(database.url);
+                    const { rows } = yield* blocker.query<{ pid: number }>(
+                        "SELECT pg_backend_pid() AS pid",
+                    );
+                    const pid = rows[0]!.pid;
+                    // The table lock succeeds; only TRUNCATE ... RESTART IDENTITY needs the sequence.
+                    yield* blocker.query(
+                        "BEGIN; SELECT nextval('public.items_id_seq')",
+                    );
+
+                    yield* resetTestDb({
+                        keepTables: ["reference"],
+                        lockTimeoutMs: 200,
+                    });
+
+                    const db = yield* openPostgres(database.url);
+                    expect(
+                        (yield* db.query(
+                            "SELECT pid FROM pg_stat_activity WHERE pid = $1",
+                            [pid],
+                        )).rows,
+                    ).toEqual([]);
+                    expect(
+                        (yield* db.query<{ id: string }>(
+                            "SELECT nextval('public.items_id_seq')::text AS id",
+                        )).rows,
+                    ).toEqual([{ id: "1" }]);
+                    expect(warn).toHaveBeenCalledExactlyOnceWith(
+                        `[test-db] Terminated backend on ${database.name}`,
+                        {
+                            pid,
+                            state: "idle in transaction",
+                            seconds: expect.any(Number),
+                            query: expect.stringContaining("nextval"),
+                        },
+                    );
+                }),
+            ),
+        );
+    } finally {
+        warn.mockRestore();
+    }
+});

@@ -178,9 +178,16 @@ const resetTables = Effect.fnUntraced(function* <E, R>(
     }
     if (options.beforeReset) yield* options.beforeReset(db);
     if (tables.length) {
-        yield* db.query(
-            `TRUNCATE TABLE ${(yield* tableIdentifiers(tables)).join(", ")} RESTART IDENTITY CASCADE`,
-        );
+        // RESTART IDENTITY also locks each owned sequence, which a stale peer can hold after nextval().
+        yield* db
+            .query(
+                `TRUNCATE TABLE ${(yield* tableIdentifiers(tables)).join(", ")} RESTART IDENTITY CASCADE`,
+            )
+            .pipe(
+                Effect.mapError((error) =>
+                    error.code === "55P03" ? new ResetLockError() : error,
+                ),
+            );
     }
     if (options.afterReset) yield* options.afterReset(db);
 });
