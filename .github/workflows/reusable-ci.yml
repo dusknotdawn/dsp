@@ -60,6 +60,8 @@ jobs:
               uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
             - &setup-node
               uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+              # The post step fails on a cold cache if the caller skipped creating the store.
+              continue-on-error: ${{ env.DSP_CI_PNPM_STORE_MISSING == 'true' }}
               with:
                   node-version-file: package.json
                   cache: pnpm
@@ -67,6 +69,14 @@ jobs:
             - &setup-bun
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
             - run: pnpm ci:gate
+            - &check-pnpm-store
+              name: Check whether the caller populated the pnpm store
+              shell: bash
+              run: |
+                  store=$(pnpm store path --silent)
+                  if [[ ! -d "$store" ]]; then
+                      echo 'DSP_CI_PNPM_STORE_MISSING=true' >> "$GITHUB_ENV"
+                  fi
 
     browser:
         name: browser
@@ -105,3 +115,4 @@ jobs:
                   path: ~/.cache/ms-playwright
                   key: ${{ steps.playwright-cache.outputs.key }}
             - run: pnpm ci:browser
+            - *check-pnpm-store
