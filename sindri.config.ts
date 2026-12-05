@@ -10,6 +10,10 @@ export default defineSindriConfig({
                     ? ["pnpm", "check", "--affected"]
                     : ["pnpm", "check"],
             },
+            {
+                name: "ci-wiring",
+                command: ["node", "--test", "scripts/ci.test.mjs"],
+            },
         ],
     },
 });

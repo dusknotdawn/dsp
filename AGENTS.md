@@ -56,7 +56,7 @@ Package changes select the changed packages and their dependents. Workspace chan
 
 DSP's gate writes Sindri JSON alongside the human log. Each selected workspace unit or DB suite writes a Mimir report. The browser shard reports the outer `test-reporters-browser` self-test suite. Its nested Playwright fixture reports stay local. The CI script submits Sindri and new report folders after each stage. A failed gate stage still runs the selected unit suites. Submission warnings do not affect stage outcomes or GitHub shard aggregation.
 
-Run `node --test scripts/ci.test.mjs` to check submission and stage outcomes against a loopback receiver.
+Sindri runs `node --test scripts/ci.test.mjs` in the gate to check submission and stage outcomes against a loopback receiver. Run the same command directly to check the CI wiring on its own.
 
 The reusable workflow accepts an optional `MIMIR_API_KEY` secret and `mimir-url` input. DSP uses the `MIMIR_URL` Actions variable or defaults to `https://mimir.emetaline.com`. It passes the key only to the CI stage steps and removes it from test subprocess environments. Mimir joins by repository, run ID and attempt, and `job.check_run_id` where available. Otherwise it receives `RUNNER_NAME`. `job.workflow_sha` identifies the DSP workflow revision when available.
 

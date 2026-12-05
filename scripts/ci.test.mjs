@@ -88,7 +88,6 @@ case "$1" in
         printf '%s' '${JSON.stringify(result)}' > "$3"
         exit ${qualityExit} ;;
     test:unit)
-        echo "unit ran"
         mv "staged-report" ".reports/${reportId}"
         ;;
     *) exit 97 ;;
@@ -157,7 +156,6 @@ esac
             child.on("error", reject);
             child.on("close", resolve);
         });
-        assert.match(log, /unit ran/u);
         assert.ok(!log.includes(key));
         assert.ok(!log.includes("could not submit results"));
         assert.deepEqual(
