@@ -20,11 +20,11 @@ class UsageError extends Error {}
 
 function options(args: string[]) {
     const [command, ...flags] = args;
-    if (command === "--help" || command === "-h") return { help: true } as const;
-    if (command !== "quality")
+    const globalHelp = command === "--help" || command === "-h";
+    if (!globalHelp && command !== "quality")
         throw new UsageError("Expected sindri quality. Run sindri --help.");
     const { values } = parseArgs({
-        args: flags,
+        args: globalHelp ? ["--help"] : flags,
         options: {
             json: { type: "boolean" },
             "json-file": { type: "string" },
@@ -34,11 +34,6 @@ function options(args: string[]) {
             base: { type: "string" },
         },
     });
-    if (values.changed && values.staged)
-        throw new UsageError("--changed and --staged cannot be combined");
-    if (values.base !== undefined && !values.changed)
-        throw new UsageError("--base requires --changed");
-    if (values.base?.trim() === "") throw new UsageError("--base requires a ref");
     if (values["json-file"]?.trim() === "")
         throw new UsageError("--json-file requires a path");
     return values;
@@ -96,21 +91,32 @@ const main = Effect.fnUntraced(function* (args: string[]) {
                     cause instanceof Error ? cause.message : String(cause),
                 ),
         });
-        if (flags.help) {
+        const { changed, staged, base, json, "json-file": jsonFile } = flags;
+        const result = yield* Effect.gen(function* () {
+            if (changed && staged)
+                return yield* Effect.fail(
+                    new UsageError("--changed and --staged cannot be combined"),
+                );
+            if (base !== undefined && !changed)
+                return yield* Effect.fail(
+                    new UsageError("--base requires --changed"),
+                );
+            if (base?.trim() === "")
+                return yield* Effect.fail(
+                    new UsageError("--base requires a ref"),
+                );
+            if (flags.help) return;
+            const context = yield* loadSindriConfig();
+            return yield* runQuality(context, {
+                changed,
+                staged,
+                ...(base === undefined ? {} : { base }),
+            });
+        }).pipe(Effect.catch((error) => Effect.succeed(errorResult(error))));
+        if (result === undefined) {
             console.log(help);
             return 0;
         }
-        const { changed, staged, base, json, "json-file": jsonFile } = flags;
-        const result = yield* loadSindriConfig().pipe(
-            Effect.flatMap((context) =>
-                runQuality(context, {
-                    changed,
-                    staged,
-                    ...(base === undefined ? {} : { base }),
-                }),
-            ),
-            Effect.catch((error) => Effect.succeed(errorResult(error))),
-        );
         if (!json) {
             if ("error" in result) console.error(result.error.message);
             else printReport(result);

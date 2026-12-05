@@ -172,7 +172,7 @@ pnpm exec sindri quality --json-file .reports/sindri.json
 | `--changed`    | Files changed against `--base` (default `HEAD`), plus untracked files |
 | `--staged`     | Files staged in the Git index                                         |
 
-Every mode runs every tool on the whole workspace. Selection only filters which file findings appear, so a broken tool config fails a partial run too. Exceptions apply to the full result before selection narrows it. Sindri ignores `node_modules` and `.codex` directories.
+Every mode runs every tool on the whole workspace. Selection filters findings from Oxfmt, Oxlint, Knip and the import graph after exceptions apply. Command diagnostics still report across the whole workspace, and a broken tool config fails a partial run. Sindri ignores `node_modules` and `.codex` directories.
 
 `--changed` and `--staged` cannot be combined. `--base` requires `--changed`. Staged mode reads files from the working tree, so unstaged edits to a staged file are checked as they stand on disk.
 
@@ -180,7 +180,7 @@ Every mode runs every tool on the whole workspace. Selection only filters which 
 
 Human output prints `file:line [tool/rule] message` with a column when available, an import chain for graph findings, command violations, tool failures on stderr, a count line and the checks that ran.
 
-`--json-file <path>` writes the same report or error document as `--json` and keeps the normal human logs. Relative paths start at the invocation directory. Sindri creates missing parent directories and overwrites the file. The flags can be combined to write JSON to both the file and stdout. A write failure exits 2.
+`--json-file <path>` writes the same report or error document as `--json` and keeps the normal human logs. Once Sindri has parsed the flags, errors such as conflicting modes also go to the requested file. Relative paths start at the invocation directory. Sindri creates missing parent directories and overwrites the file. The flags can be combined to write JSON to both the file and stdout. A write failure exits 2.
 
 `--json` prints one document to stdout:
 

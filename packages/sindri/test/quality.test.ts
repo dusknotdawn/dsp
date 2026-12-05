@@ -313,26 +313,28 @@ test("writes parsed command failures to JSON while printing human output", () =>
     const run = repo.run("--json-file", file);
     expect(run.code, run.output.slice(0, 1000)).toBe(1);
     expect(run.output).toContain("src/types.ts:4:8 [types/TS2322] Wrong type");
-    const report: unknown = JSON.parse(repo.read(file));
+    const report: { commandViolations: { name: string; output: string }[] } =
+        JSON.parse(repo.read(file));
+    const commandDiagnostics = [
+        {
+            tool: "app",
+            rule: "unused-export-let",
+            file: "app/src/Example.svelte",
+            line: 1,
+            column: 3,
+            message: 'Unexpected "prop"\nUse another.',
+        },
+        {
+            tool: "types",
+            rule: "TS2322",
+            file: "src/types.ts",
+            line: 4,
+            column: 8,
+            message: "Wrong type\n  Expected a string.",
+        },
+    ];
     expect(report).toMatchObject({
-        diagnostics: expect.arrayContaining([
-            {
-                tool: "app",
-                rule: "unused-export-let",
-                file: "app/src/Example.svelte",
-                line: 1,
-                column: 3,
-                message: 'Unexpected "prop"\nUse another.',
-            },
-            {
-                tool: "types",
-                rule: "TS2322",
-                file: "src/types.ts",
-                line: 4,
-                column: 8,
-                message: "Wrong type\n  Expected a string.",
-            },
-        ]),
+        diagnostics: expect.arrayContaining(commandDiagnostics),
         commandViolations: [
             { name: "types", code: 2, output: "error TS5083: Cannot read file." },
             { name: "app", code: 1, output: "" },
@@ -349,26 +351,47 @@ test("writes parsed command failures to JSON while printing human output", () =>
     expect(report).not.toMatchObject({
         diagnostics: expect.arrayContaining([{ tool: "warning-only" }]),
     });
-    expect(
-        Buffer.byteLength(
-            run.output.match(/unparsed: é+\n\[output truncated\]/)?.[0] ?? "",
-        ),
-    ).toBeLessThanOrEqual(64 * 1024);
-    const json = repo.run("--json", "--json-file", file);
+    const raw = report.commandViolations.find(({ name }) => name === "unknown");
+    expect(raw?.output).toSatisfy(
+        (output: unknown) =>
+            typeof output === "string" && Buffer.byteLength(output) <= 64 * 1024,
+    );
+    const combinedFile = ".git/results/combined.json";
+    const json = repo.run("--json", "--json-file", combinedFile);
     expect(json.code).toBe(1);
     expect(JSON.parse(json.output)).toEqual(report);
-    expect(JSON.parse(repo.read(file))).toEqual(report);
+    expect(JSON.parse(repo.read(combinedFile))).toEqual(report);
 
-    const staged = repo.run("--staged", "--json");
-    expect(staged.code).toBe(1);
-    expect(JSON.parse(staged.output)).toMatchObject({
-        diagnostics: [],
-        commandViolations: [
-            { name: "types" },
-            { name: "app" },
-            { name: "unknown" },
-        ],
+    for (const mode of ["--changed", "--staged"]) {
+        const partial = repo.run(mode, "--json");
+        expect(partial.code).toBe(1);
+        expect(JSON.parse(partial.output)).toMatchObject({
+            diagnostics: commandDiagnostics,
+            commandViolations: [
+                { name: "types" },
+                { name: "app" },
+                { name: "unknown" },
+            ],
+        });
+    }
+});
+
+test("writes a mode usage error to stdout and replaces the requested JSON file", () => {
+    const repo = fixture({}, {});
+    const file = ".git/result.json";
+    repo.write(file, "{}\n");
+
+    const run = repo.run("--changed", "--staged", "--json", "--json-file", file);
+
+    expect(run.code).toBe(2);
+    const result: unknown = JSON.parse(run.output);
+    expect(result).toEqual({
+        error: {
+            code: "USAGE_ERROR",
+            message: "--changed and --staged cannot be combined",
+        },
     });
+    expect(JSON.parse(repo.read(file))).toEqual(result);
 });
 
 test("configuration errors name the bad field", () => {

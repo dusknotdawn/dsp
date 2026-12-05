@@ -122,17 +122,14 @@ export const runQuality = Effect.fnUntraced(function* (
         }
     }
     const exceptions = config.quality.exceptions ?? [];
-    // Every tool sees every file, so exceptions apply to the whole result
-    // first; a partial run then only narrows what it reports.
+    // Apply exceptions before narrowing analyzer findings to the selected files.
     const findings = applyExceptions(
         diagnostics.sort(locationOrder),
         exceptions,
         (rule) => !toolFailures.some(({ tool }) => tool === rule.split("/")[0]),
-    );
+    ).filter((item) => !partial || selectedSet.has(item.file));
     return {
-        diagnostics: [...findings, ...commandDiagnostics]
-            .filter((item) => !partial || selectedSet.has(item.file))
-            .sort(locationOrder),
+        diagnostics: [...findings, ...commandDiagnostics].sort(locationOrder),
         commandViolations,
         toolFailures,
         exceptionCount: exceptions.length,
