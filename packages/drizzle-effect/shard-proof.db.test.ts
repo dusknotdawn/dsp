@@ -9,7 +9,7 @@ test("connects to the shard's disposable worker database", async () => {
     await client.connect();
     try {
         expect((await client.query("select 1 as value")).rows).toEqual([
-            { value: 2 },
+            { value: 1 },
         ]);
     } finally {
         await client.end();
