@@ -216,6 +216,10 @@ jobs:
                           archive_dir="$root"
                       fi
                       archives=("$archive_dir"/*)
+                      # The downloader puts a sole match at the root, even for a matrix.
+                      if (( ${#archives[@]} == 0 )) && [[ -f "$root/$artifact.zip" ]]; then
+                          archives=("$root/$artifact.zip")
+                      fi
                       if (( ${#archives[@]} != 1 )) || [[ ! -f "${archives[0]}" ]]; then
                           message="Missing shard artifact: $artifact."
                           echo "::error::$message"
@@ -352,6 +356,19 @@ jobs:
                       fi
                   } >> "$GITHUB_STEP_SUMMARY"
                   cat "$GITHUB_STEP_SUMMARY"
+                  if [[ "$DSP_CI_TEST_KIND" == db ]]; then
+                      for shard in "${shards[@]}"; do
+                          report="$DSP_CI_REPORT_DIR/$DSP_CI_ARTIFACT_PREFIX-$shard/shard-$shard.md"
+                          if [[ -f "$report" ]]; then
+                              {
+                                  printf '\n## DB stage report for shard %s\n\n' "$shard"
+                                  cat -- "$report"
+                                  printf '\n'
+                              } >> "$GITHUB_STEP_SUMMARY"
+                              printf 'Included DB stage report for shard %s.\n' "$shard"
+                          fi
+                      done
+                  fi
                   exit "$failed"
 
     db-plan:
