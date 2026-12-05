@@ -40,10 +40,23 @@ export default defineSindriConfig({
     },
     quality: {
         commands: [
-            { name: "typecheck", command: ["pnpm", "check"] },
+            {
+                name: "typecheck",
+                command: ["pnpm", "exec", "tsc", "--noEmit", "--pretty", "false"],
+                format: "tsc",
+            },
             {
                 name: "svelte-check",
-                command: ["pnpm", "--filter", "app", "exec", "svelte-check"],
+                command: [
+                    "pnpm",
+                    "--filter",
+                    "app",
+                    "exec",
+                    "svelte-check",
+                    "--output",
+                    "machine-verbose",
+                ],
+                format: "svelte-check",
             },
         ],
         exceptions: [
@@ -74,7 +87,11 @@ The graph checks run only when `source` sets `layers`, `owners`, `restricted` or
 
 ### `quality.commands`
 
-Each entry has a `name` and a `command` argument array. Sindri runs each command once from the Git root, with no shell, in every mode. A nonzero exit is a violation reported as `[<name>/exit]` with the command's output. Put typechecks, `svelte-check`, `astro check` and code generation checks here.
+Each entry has a `name` and a `command` argument array. Sindri runs each command once from the Git root, with no shell, in every mode. A nonzero exit is a violation reported as `[<name>/exit]`. Put typechecks, `svelte-check`, `astro check` and code generation checks here.
+
+An optional `format` parses file diagnostics from failed commands. Set `format: "tsc"` with `tsc --pretty false` and run the compiler from the Git root so relative paths resolve correctly. Set `format: "svelte-check"` with `svelte-check --output machine-verbose`. Sindri resolves its paths against the workspace in the output. The command keeps control of its exit code, including whether warnings fail the check.
+
+Each parsed diagnostic uses the configured command name as `tool`, the checker code as `rule` (`error` or `warning` when Svelte provides no code), a repository-relative `file`, and one-based `line` and `column`. Output not represented as diagnostics stays on the command violation. Without a format, the violation carries raw stdout followed by stderr. Violation output is capped at 64 KiB of UTF-8, including the truncation marker.
 
 Commands always check the whole product, even in `--changed` and `--staged` runs, and exceptions cannot cover them.
 
@@ -146,6 +163,7 @@ These findings report as `oxlint/eslint/no-restricted-imports`. Type-aware rules
 pnpm exec sindri quality
 pnpm exec sindri quality --changed --base main
 pnpm exec sindri quality --staged --json
+pnpm exec sindri quality --json-file .reports/sindri.json
 ```
 
 | Mode           | Selected files                                                        |
@@ -160,7 +178,9 @@ Every mode runs every tool on the whole workspace. Selection only filters which 
 
 ## Output and exit codes
 
-Human output prints `file:line [tool/rule] message`, an import chain for graph findings, command violations, tool failures on stderr, a count line and the checks that ran.
+Human output prints `file:line [tool/rule] message` with a column when available, an import chain for graph findings, command violations, tool failures on stderr, a count line and the checks that ran.
+
+`--json-file <path>` writes the same report or error document as `--json` and keeps the normal human logs. Relative paths start at the invocation directory. Sindri creates missing parent directories and overwrites the file. The flags can be combined to write JSON to both the file and stdout. A write failure exits 2.
 
 `--json` prints one document to stdout:
 
