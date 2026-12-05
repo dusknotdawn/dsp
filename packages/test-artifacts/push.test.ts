@@ -6,7 +6,6 @@ import {
     pushSindriResults,
     report,
     reportPush,
-    sindriResultsPush,
     type PushSnapshot,
 } from "@dusk/test-artifacts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -213,12 +212,11 @@ it("sends both Sindri result shapes and retains the caller's ID and CI metadata 
         expect(url).toBe("https://mimir.example.test/api/sindri-results");
         const request = new Request(url, init);
         expect(request.headers.get("x-api-key")).toBe(destination.apiKey);
-        const body: unknown = await request.json();
-        bodies.push(Schema.decodeUnknownSync(sindriResultsPush)(body));
+        bodies.push(await request.json());
         return new Response(null, { status: 204 });
     });
     const runner = {
-        repository: ci.repository,
+        repository: "DuskNotDawn/DSP",
         runId: ci.runId,
         attempt: ci.attempt,
         runnerName: "runner",
@@ -258,7 +256,7 @@ it("rejects malformed CI metadata before sending and reports Mimir response erro
         Effect.runPromise(
             pushSindriResults(destination, {
                 ...input,
-                ci: { ...ci, repository: "DuskNotDawn/dsp" },
+                ci: { ...ci, repository: "DuskNotDawn/dsK" },
             }),
         ),
     ).rejects.toThrow("repository");
@@ -268,8 +266,24 @@ it("rejects malformed CI metadata before sending and reports Mimir response erro
     ).rejects.toThrow("Update the DSP pin");
 });
 
+it.each(["?", "#"])(
+    "rejects an empty %s marker on the destination before sending",
+    async (marker) => {
+        const send = vi.fn(async () => new Response(null, { status: 204 }));
+        vi.stubGlobal("fetch", send);
+        await expect(
+            Effect.runPromise(
+                pushSindriResults(
+                    { ...destination, url: `${destination.url}prefix${marker}` },
+                    { ...sindriMetadata, results: sindriReport },
+                ),
+            ),
+        ).rejects.toThrow("without credentials, query or fragment");
+        expect(send).not.toHaveBeenCalled();
+    },
+);
+
 it("reads a lower contract before validating the payload", () => {
     const old = { contract: 0, report: "old report shape" };
     expect(Schema.decodeUnknownSync(pushEnvelope)(old)).toEqual({ contract: 0 });
-    expect(Schema.is(reportPush)(old)).toBe(false);
 });

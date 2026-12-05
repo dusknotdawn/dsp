@@ -115,7 +115,7 @@ The writer has `append(attempt)`, `attach({ kind, source } | { kind, body, exten
 
 `pushSindriResults(destination, input)` takes the fields of `SindriResultsPush` apart from `contract`. Pass the parsed `--json-file` document as `input.results`. The client validates it and returns an Effect that succeeds with no value. Generate a UUID for each Sindri invocation and keep it with the original result. Reuse that `submissionId` when retrying, including from another process. Mimir can deduplicate retransmissions by project and submission ID. Mimir resolves jobs from GitHub metadata.
 
-Both operations take `destination = { url, apiKey }`. Callers choose what to send and own progress messages and exit status. Transport and payload failures use `PushError`, which carries Mimir's error message and HTTP status when available. `pushReport` can also fail while opening or reading the report. CI can catch these failures and warn, and can warn for pending attachments in a successful snapshot.
+Both operations take `destination = { url, apiKey }`. Pass an HTTP(S) base URL without credentials or query and fragment markers, including empty `?` and `#` markers. Callers choose what to send and own progress messages and exit status. Transport and payload failures use `PushError`, which carries Mimir's error message and HTTP status when available. `pushReport` can also fail while opening or reading the report. CI can catch these failures and warn, and can warn for pending attachments in a successful snapshot.
 
 ### Wire contract 1
 
@@ -131,7 +131,7 @@ Report pushes use the existing report and folded case schemas. Within a report, 
 
 Omit `ci` for local work. For a CI push, `ciPushMetadata` takes these fields:
 
-- `repository` is the canonical lowercase ASCII `owner/name`, matching `^[a-z0-9-]+/[a-z0-9._-]+$`. If needed, convert ASCII uppercase in `GITHUB_REPOSITORY` to lowercase before passing it in.
+- `repository` is the ASCII `owner/name` from `GITHUB_REPOSITORY`, matching `^[a-zA-Z0-9-]+/[a-zA-Z0-9._-]+$`. The client preserves its case on the wire. Mimir validates the value and then lowercases it for lookup and storage.
 - `runId` and `attempt` are positive safe JSON integers from `GITHUB_RUN_ID` and `GITHUB_RUN_ATTEMPT`.
 - `jobId` is the positive safe JSON integer from `${{ job.check_run_id }}` when available. Otherwise pass `runnerName` from `RUNNER_NAME`. `jobId` takes precedence when both fields are present.
 - `dspPin` is the optional commit SHA of the DSP pin.

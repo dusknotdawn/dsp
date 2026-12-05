@@ -9,7 +9,7 @@ export const pushEnvelope = Schema.Struct({ contract: count });
 
 export const ciPushMetadata = Schema.Struct({
     repository: text.check(
-        Schema.isPattern(/^[a-z0-9-]+\/[a-z0-9._-]+$(?![\s\S])/u),
+        Schema.isPattern(/^[a-zA-Z0-9-]+\/[a-zA-Z0-9._-]+$(?![\s\S])/u),
     ),
     runId: positiveCount,
     attempt: positiveCount,

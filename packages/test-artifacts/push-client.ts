@@ -49,7 +49,7 @@ function httpUrl(value: string) {
 
 function baseUrl(value: string) {
     const url = httpUrl(value);
-    if (!url || url.username || url.password || url.search || url.hash)
+    if (!url || url.username || url.password || /[?#]/u.test(url.href))
         return Effect.fail(
             new PushError({
                 message:
