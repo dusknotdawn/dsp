@@ -236,13 +236,14 @@ jobs:
                   done
                   exit "$failed"
             - name: Require every browser shard to pass
-              if: ${{ always() && needs.browser-shard.result != 'success' }}
+              if: ${{ !cancelled() && needs.browser-shard.result != 'success' }}
               run: |
                   message='Browser shard jobs concluded with ${{ needs.browser-shard.result }}.'
                   echo "::error::$message"
                   printf '\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
                   exit 1
             - run: pnpm ci:browser:merge
+              if: ${{ !cancelled() }}
             - *check-pnpm-store
 
     unit-plan:
@@ -316,7 +317,7 @@ jobs:
                   skip-decompress: true
             - *extract-shard-reports
             - name: Summarize unit shards
-              if: ${{ always() }}
+              if: ${{ !cancelled() }}
               shell: bash
               env:
                   SHARD_RESULT: ${{ needs.unit-shard.result }}
