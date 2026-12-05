@@ -2,6 +2,7 @@ name: CI
 
 on:
     pull_request:
+        types: [opened, synchronize, reopened, ready_for_review]
     push:
         branches: [main]
 
@@ -18,3 +19,4 @@ jobs:
         with:
             runner: ubuntu-24.04-arm
             postgres: true
+            browser-shards: 1

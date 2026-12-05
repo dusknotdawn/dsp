@@ -1,5 +1,44 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import {
+    appendFileSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    writeFileSync,
+} from "node:fs";
+
+const browserReports = "ci-reports/browser-blob";
+
+function writeBrowserResult(shard, result) {
+    const [index] = shard.split("/");
+    mkdirSync(browserReports, { recursive: true });
+    writeFileSync(`${browserReports}/dsp-shard-${index}.result`, `${result}\n`);
+}
+
+function mergeBrowserResults() {
+    const markers = existsSync(browserReports)
+        ? readdirSync(browserReports).filter((file) =>
+              /^dsp-shard-[1-9]\d*\.result$/.test(file),
+          )
+        : [];
+    const results = markers.map((file) =>
+        readFileSync(`${browserReports}/${file}`, "utf8").trim(),
+    );
+    const passed = results.filter((result) => result === "passed").length;
+    const skipped = results.filter((result) => result === "skipped").length;
+    const failed = results.length - passed - skipped;
+    const outcome =
+        results.length === 0
+            ? "No browser shard results were uploaded."
+            : `${passed} passed, ${skipped} skipped, ${failed} failed.`;
+    const summary = `## Browser self-tests\n\n${outcome}\n`;
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+    }
+    if (failed || results.length === 0) process.exitCode = 1;
+}
 
 function comparisonBase() {
     if (!process.env.GITHUB_EVENT_PATH) return;
@@ -33,13 +72,26 @@ function run(command, ...args) {
 }
 
 const job = process.argv[2];
+if (job === "browser:merge") {
+    mergeBrowserResults();
+    process.exit(process.exitCode ?? 0);
+}
 if (job !== "gate" && job !== "db" && job !== "browser")
     throw new Error(`Unknown CI job: ${job}`);
+
+const shard = process.env.CI_BROWSER_SHARD ?? "1/1";
+if (job === "browser") {
+    const [index, count] = shard.split("/").map(Number);
+    if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || index > count) {
+        throw new Error(`Invalid CI_BROWSER_SHARD: ${shard}`);
+    }
+}
 
 const base = comparisonBase();
 const changes = base ? changedPaths(base) : undefined;
 const codeChanges = changes?.filter((path) => !path.endsWith(".md"));
 if (codeChanges?.length === 0) {
+    if (job === "browser") writeBrowserResult(shard, "skipped");
     console.log(
         "No code changes. Skipping CI dependency installation and checks.",
     );
@@ -60,9 +112,21 @@ if (packageChanges) {
     process.env.TURBO_SCM_HEAD = "HEAD";
 }
 
+if (job === "browser") writeBrowserResult(shard, "failed");
 run("pnpm", "install", "--frozen-lockfile");
 if (job === "browser") {
-    run("pnpm", "exec", "turbo", "test:browser", "--log-order=stream", ...scope);
+    const shardArgs =
+        shard === "1/1" ? [] : ["--", `--shard=${shard}`, "--passWithNoTests"];
+    run(
+        "pnpm",
+        "exec",
+        "turbo",
+        "test:browser",
+        "--log-order=stream",
+        ...scope,
+        ...shardArgs,
+    );
+    writeBrowserResult(shard, "passed");
 } else {
     // Gate tools such as Knip load the DB Vitest configs, which require the test database URL.
     if (process.env.GITHUB_ACTIONS === "true") {
