@@ -71,7 +71,7 @@ Use a regular PR to verify job, check and report joins, then a separate draft PR
 
 Callers supply `runner` and `postgres`. `browser-shards`, `unit-shards`, and `db-shards` default to 1 and accept integers from 1 to 256, the GitHub matrix limit. DSP uses 1 for all three. With `postgres: true`, gate, DB, unit shards, and browser shards each get their own loopback Postgres 18 and Redis 7 through `TEST_DATABASE_URL` and `REDIS_URL`. Postgres 18 matches production. The caller's root scripts install locked dependencies, select packages, and run tests. Product callers pin `.github/workflows/reusable-ci.yml` and the DSP submodule to the same DSP commit in one change.
 
-Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. Obtain owner authorization before committing or pushing.
+Use Conventional Commits: `type(scope): imperative summary`, under 72 characters. For meaningful changes, add a blank line and bullets stating what changed and why. Commit messages contain the subject and, when needed, the change bullets. An implementer working under the `implementor` skill may commit, push, open PRs and merge them. Other agents need owner authorization before committing or pushing.
 
 <!-- BEGIN:turborepo-agent-rules -->
 
