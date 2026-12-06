@@ -191,7 +191,7 @@ it("rebuilds when a source changes and drops the old template", () =>
                 );
 
                 writeFileSync(source, randomUUID());
-                yield* restoreScenario(define(), worker);
+                yield* restoreScenario(first, worker);
 
                 expect(builds.count).toBe(2);
                 const after = yield* scenarioTemplates(
@@ -286,6 +286,27 @@ it("builds once when two workers restore the same scenario concurrently", () =>
                 expect(builds.count).toBe(1);
                 expect(yield* itemNames(a.url)).toEqual(["seed-1", "seed-2"]);
                 expect(yield* itemNames(b.url)).toEqual(["seed-1", "seed-2"]);
+            }),
+        ),
+    ));
+
+it("refuses a worker descriptor whose name differs from its URL", () =>
+    Effect.runPromise(
+        Effect.scoped(
+            Effect.gen(function* () {
+                const builds = { count: 0 };
+                const world = scenario(builds).define();
+                const template = yield* scratchTemplate();
+                const [a, b] = yield* Effect.all([
+                    scratchWorker(template),
+                    scratchWorker(template),
+                ]);
+                const error = yield* restoreScenario(world, {
+                    ...a,
+                    name: b.name,
+                }).pipe(Effect.flip);
+                expect(error).toMatchObject({ _tag: "TestTargetError" });
+                expect(builds.count).toBe(0);
             }),
         ),
     ));

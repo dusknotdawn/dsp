@@ -325,6 +325,7 @@ export const disconnectSessions = Effect.fnUntraced(function* (
     }
 });
 
+/** Copy `source` into a worker database. A failure after `CREATE DATABASE` drops the copy. */
 export const createWorkerCopy = Effect.fnUntraced(function* (
     db: TestPostgres,
     source: string,
@@ -336,15 +337,23 @@ export const createWorkerCopy = Effect.fnUntraced(function* (
     yield* db.query(
         `CREATE DATABASE ${copy} OWNER ${owner} TEMPLATE ${quoteIdentifier(source)} ALLOW_CONNECTIONS true`,
     );
-    yield* db.query(`COMMENT ON DATABASE ${copy} IS '${workerCopyComment}'`);
-    yield* db.query(`REVOKE ALL ON DATABASE ${copy} FROM PUBLIC, ${owner}`);
-    for (const grant of access.grants) {
-        const grantee =
-            grant.isPublic || grant.roleName === null
-                ? "PUBLIC"
-                : quoteRole(grant.roleName);
-        yield* db.query(
-            `GRANT ${grant.privilege} ON DATABASE ${copy} TO ${grantee}${grant.grantable ? " WITH GRANT OPTION" : ""}`,
-        );
-    }
+    yield* Effect.gen(function* () {
+        yield* db.query(`COMMENT ON DATABASE ${copy} IS '${workerCopyComment}'`);
+        yield* db.query(`REVOKE ALL ON DATABASE ${copy} FROM PUBLIC, ${owner}`);
+        for (const grant of access.grants) {
+            const grantee =
+                grant.isPublic || grant.roleName === null
+                    ? "PUBLIC"
+                    : quoteRole(grant.roleName);
+            yield* db.query(
+                `GRANT ${grant.privilege} ON DATABASE ${copy} TO ${grantee}${grant.grantable ? " WITH GRANT OPTION" : ""}`,
+            );
+        }
+    }).pipe(
+        Effect.onError(() =>
+            db
+                .query(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`)
+                .pipe(Effect.ignore),
+        ),
+    );
 });

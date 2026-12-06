@@ -31,8 +31,6 @@ export type TestScenario<E = never, R = never> = {
     build: (database: WorkerDatabase) => Effect.Effect<void, E, R | Scope.Scope>;
 };
 
-const hashes = new WeakMap<object, string>();
-
 function sha(value: string) {
     return createHash("sha256").update(value).digest("hex");
 }
@@ -96,44 +94,46 @@ export const restoreScenario = Effect.fnUntraced(function* <E = never, R = never
     scenario: TestScenario<E, R>,
     database: WorkerDatabase,
 ) {
-    yield* assertTestTarget({
+    const target = yield* assertTestTarget({
         nodeEnv: process.env.NODE_ENV,
         url: database.url,
+    });
+    if (
+        target.database !== database.name ||
+        !isWorkerDatabaseName(target.database)
+    )
+        return yield* new TestTargetError({
+            message:
+                "Scenarios restore only into the worker copy their URL names",
+        });
+    const template = yield* assertTestTarget({
+        nodeEnv: process.env.NODE_ENV,
+        url: withDatabase(target.url, database.template),
     });
     if (!/^[a-zA-Z0-9_]+$/.test(scenario.name))
         return yield* new TestTargetError({
             message:
                 "Scenario names must contain only letters, digits, or underscores",
         });
-    if (!isWorkerDatabaseName(database.name))
-        return yield* new TestTargetError({
-            message: "Scenarios restore only into worker database copies",
-        });
-    quoteIdentifier(database.template);
-    const cached = hashes.get(scenario);
-    const hash = cached ?? (yield* scenarioHash(scenario));
-    hashes.set(scenario, hash);
-    const name = scenarioTemplateName(database.template, scenario.name, hash);
-    const key = `${database.template}/${scenario.name}`;
-    const maintenance = withDatabase(database.url, "postgres");
+    const worker = {
+        name: target.database,
+        url: target.url,
+        template: template.database,
+    } satisfies WorkerDatabase;
+    // Hash on every restore, so an edited source rebuilds even within one process.
+    const hash = yield* scenarioHash(scenario);
+    const name = scenarioTemplateName(worker.template, scenario.name, hash);
+    const key = `${worker.template}/${scenario.name}`;
+    const maintenance = withDatabase(worker.url, "postgres");
 
-    return yield* Effect.scoped(
+    yield* Effect.scoped(
         Effect.gen(function* () {
             const db = yield* openPostgres(maintenance);
-            // Another run may drop this template between our build and our copy, so retry.
-            for (let attempt = 0; attempt < 3; attempt++) {
-                yield* scenarioLock(db, "lock_shared", key);
-                if (yield* exists(db, name)) {
-                    yield* replaceWorkerDatabase(db, name, database);
-                    yield* scenarioLock(db, "unlock_shared", key);
-                    return;
-                }
-                yield* scenarioLock(db, "unlock_shared", key);
-                yield* buildScenario(scenario, database, name, key, maintenance);
-            }
-            return yield* new TestTargetError({
-                message: `Scenario template ${name} was dropped after each build`,
-            });
+            yield* scenarioLock(db, "lock_shared", key);
+            if (yield* exists(db, name))
+                return yield* replaceWorkerDatabase(db, name, worker);
+            yield* scenarioLock(db, "unlock_shared", key);
+            yield* buildAndRestore(scenario, worker, name, key, maintenance);
         }),
     );
 });
@@ -141,27 +141,28 @@ export const restoreScenario = Effect.fnUntraced(function* <E = never, R = never
 const replaceWorkerDatabase = Effect.fnUntraced(function* (
     db: TestPostgres,
     source: string,
-    database: WorkerDatabase,
+    worker: WorkerDatabase,
 ) {
-    const access = yield* readTemplateAccess(db, database.template);
+    const access = yield* readTemplateAccess(db, worker.template);
     const { rows } = yield* db.query<{ comment: string | null }>(
         "SELECT shobj_description(oid, 'pg_database') AS comment FROM pg_database WHERE datname = $1",
-        [database.name],
+        [worker.name],
     );
     // A missing copy is a restore that failed after its drop.
     if (rows.length && rows[0]?.comment !== workerCopyComment)
         return yield* new TestTargetError({
-            message: `${database.name} is not a worker database copy`,
+            message: `${worker.name} is not a worker database copy`,
         });
     yield* db.query(
-        `DROP DATABASE IF EXISTS ${quoteIdentifier(database.name)} WITH (FORCE)`,
+        `DROP DATABASE IF EXISTS ${quoteIdentifier(worker.name)} WITH (FORCE)`,
     );
-    yield* createWorkerCopy(db, source, database.name, access);
+    yield* createWorkerCopy(db, source, worker.name, access);
 });
 
-const buildScenario = <E, R>(
+/** Build under the exclusive scenario lock and copy before releasing it, so no other version's build can drop ours first. */
+const buildAndRestore = <E, R>(
     scenario: TestScenario<E, R>,
-    database: WorkerDatabase,
+    worker: WorkerDatabase,
     name: string,
     key: string,
     maintenance: string,
@@ -170,50 +171,59 @@ const buildScenario = <E, R>(
         Effect.gen(function* () {
             const db = yield* openPostgres(maintenance);
             // Same order as worker setup: the template lock first, then the scenario.
-            yield* lockTemplate(db, database.template);
+            yield* lockTemplate(db, worker.template);
             yield* scenarioLock(db, "lock", key);
-            if (yield* exists(db, name)) return;
-
-            const comment = `dusk-test-db scenario ${key}`;
-            const { rows: stale } = yield* db.query<{ name: string }>(
-                "SELECT datname AS name FROM pg_database WHERE shobj_description(oid, 'pg_database') = $1",
-                [comment],
-            );
-            for (const old of stale)
-                yield* db.query(
-                    `DROP DATABASE ${quoteIdentifier(old.name)} WITH (FORCE)`,
-                );
-
-            const building = `${name}_b`;
-            const quoted = quoteIdentifier(building);
-            // A build that crashed before its comment leaves no trace for the sweep above.
-            yield* db.query(`DROP DATABASE IF EXISTS ${quoted} WITH (FORCE)`);
-            yield* db.query(
-                `CREATE DATABASE ${quoted} TEMPLATE ${quoteIdentifier(database.template)}`,
-            );
-            yield* Effect.gen(function* () {
-                yield* db.query(`COMMENT ON DATABASE ${quoted} IS '${comment}'`);
-                yield* Effect.scoped(
-                    scenario.build({
-                        name: building,
-                        url: withDatabase(database.url, building),
-                        template: database.template,
-                    }),
-                );
-                // Postgres refuses to copy a template with open sessions.
-                yield* db.query(
-                    `ALTER DATABASE ${quoted} ALLOW_CONNECTIONS false`,
-                );
-                yield* disconnectSessions(db, building);
-                yield* db.query(
-                    `ALTER DATABASE ${quoted} RENAME TO ${quoteIdentifier(name)}`,
-                );
-            }).pipe(
-                Effect.onError(() =>
-                    db
-                        .query(`DROP DATABASE IF EXISTS ${quoted} WITH (FORCE)`)
-                        .pipe(Effect.ignore),
-                ),
-            );
+            if (!(yield* exists(db, name)))
+                yield* buildTemplate(db, scenario, worker, name, key);
+            yield* replaceWorkerDatabase(db, name, worker);
         }),
     );
+
+const buildTemplate = <E, R>(
+    db: TestPostgres,
+    scenario: TestScenario<E, R>,
+    worker: WorkerDatabase,
+    name: string,
+    key: string,
+) =>
+    Effect.gen(function* () {
+        const comment = `dusk-test-db scenario ${key}`;
+        const { rows: stale } = yield* db.query<{ name: string }>(
+            "SELECT datname AS name FROM pg_database WHERE shobj_description(oid, 'pg_database') = $1",
+            [comment],
+        );
+        for (const old of stale)
+            yield* db.query(
+                `DROP DATABASE ${quoteIdentifier(old.name)} WITH (FORCE)`,
+            );
+
+        const building = `${name}_b`;
+        const quoted = quoteIdentifier(building);
+        // A build that crashed before its comment leaves no trace for the sweep above.
+        yield* db.query(`DROP DATABASE IF EXISTS ${quoted} WITH (FORCE)`);
+        yield* db.query(
+            `CREATE DATABASE ${quoted} TEMPLATE ${quoteIdentifier(worker.template)}`,
+        );
+        yield* Effect.gen(function* () {
+            yield* db.query(`COMMENT ON DATABASE ${quoted} IS '${comment}'`);
+            yield* Effect.scoped(
+                scenario.build({
+                    name: building,
+                    url: withDatabase(worker.url, building),
+                    template: worker.template,
+                }),
+            );
+            // Postgres refuses to copy a template with open sessions.
+            yield* db.query(`ALTER DATABASE ${quoted} ALLOW_CONNECTIONS false`);
+            yield* disconnectSessions(db, building);
+            yield* db.query(
+                `ALTER DATABASE ${quoted} RENAME TO ${quoteIdentifier(name)}`,
+            );
+        }).pipe(
+            Effect.onError(() =>
+                db
+                    .query(`DROP DATABASE IF EXISTS ${quoted} WITH (FORCE)`)
+                    .pipe(Effect.ignore),
+            ),
+        );
+    });
