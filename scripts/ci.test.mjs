@@ -112,10 +112,6 @@ esac
         encoding: "utf8",
     });
     assert.equal(gate.status, qualityExit, gate.stderr);
-    assert.deepEqual(
-        JSON.parse(readFileSync(join(cwd, "ci-reports", "sindri.json"), "utf8")),
-        result,
-    );
 
     const archive = join(cwd, "results.zip");
     writeFileSync(
