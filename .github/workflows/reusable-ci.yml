@@ -49,7 +49,7 @@ jobs:
             CI_UNIT_SHARDED: ${{ inputs.unit-shards > 1 && '1' || '' }}
         services: &test-services
             postgres:
-                image: ${{ inputs.postgres && inputs.postgres-image || '' }}
+                image: ${{ inputs.postgres && (inputs.postgres-image || 'postgres:18') || '' }}
                 env: &postgres-env
                     POSTGRES_USER: ci
                     POSTGRES_PASSWORD: ci-local-only
@@ -462,7 +462,7 @@ jobs:
             DSP_CI_SHARD_RESULT: ${{ needs.db-shard.result }}
         services:
             postgres:
-                image: ${{ inputs.db-shards == 1 && inputs.postgres && inputs.postgres-image || '' }}
+                image: ${{ inputs.db-shards == 1 && inputs.postgres && (inputs.postgres-image || 'postgres:18') || '' }}
                 env: *postgres-env
                 ports: *postgres-ports
                 options: *postgres-health
