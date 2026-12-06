@@ -131,6 +131,8 @@ Report pushes use the existing report and folded case schemas. Within a report, 
 
 A keyed Sindri document adds `checkRuns: [{ checkKey, name }]` and a `checkKey` on each diagnostic, command violation and tool failure. The inventory includes passing checks. Keys are nonempty and unique in the inventory, and each record must reference a key with its display label (`tool` or `name`). Join records by the opaque key. Use `(project, submissionId, checkKey)` to deduplicate retransmissions and `(project, jobId, checkKey)` to identify a check linked to a job.
 
+Each `checkRuns` entry accepts optional `startedAt` and `finishedAt` UTC ISO 8601 strings. A missing or null field means that timestamp is unknown. A retry sends the same timestamps with the original result and submission ID.
+
 The contract 1 schema still accepts older documents without keys. A consumer that reads them may match a finding by label when exactly one entry in `checks` has that label. Treat findings with ambiguous or missing matches as unattributed and preserve the original result, or reject the legacy result with an instruction to update the DSP pin. Duplicate names give no reliable way to recover which command produced a finding. Keep any identity derived from a legacy label separate from producer keys.
 
 Omit `ci` for local work. For a CI push, `ciPushMetadata` takes these fields:

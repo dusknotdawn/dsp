@@ -171,10 +171,12 @@ test("attributes stale exceptions without graph checks or a working same-name co
             }),
         ]),
         checkRuns: expect.arrayContaining([
-            {
+            expect.objectContaining({
                 checkKey: "builtin:sindri",
                 name: "sindri",
-            },
+                startedAt: expect.any(String),
+                finishedAt: expect.any(String),
+            }),
         ]),
         checks: ["oxfmt", "oxlint", "knip", "oxlint"],
     });
@@ -355,8 +357,10 @@ test("writes parsed command failures to JSON while printing human output", () =>
     const run = repo.run("--json-file", file);
     expect(run.code, run.output.slice(0, 1000)).toBe(1);
     expect(run.output).toContain("src/types.ts:4:8 [types/TS2322] Wrong type");
-    const report: { commandViolations: { name: string; output: string }[] } =
-        JSON.parse(repo.read(file));
+    const report: {
+        commandViolations: { name: string; output: string }[];
+        checkRuns: { checkKey: string; name: string }[];
+    } = JSON.parse(repo.read(file));
     const commandDiagnostics = [
         {
             tool: "app",
@@ -407,8 +411,13 @@ test("writes parsed command failures to JSON while printing human output", () =>
     const combinedFile = ".git/results/combined.json";
     const json = repo.run("--json", "--json-file", combinedFile);
     expect(json.code).toBe(1);
-    expect(JSON.parse(json.output)).toEqual(report);
-    expect(JSON.parse(repo.read(combinedFile))).toEqual(report);
+    const combined: typeof report = JSON.parse(json.output);
+    expect(JSON.parse(repo.read(combinedFile))).toEqual(combined);
+    const withoutTimings = ({ checkRuns, ...rest }: typeof report) => ({
+        ...rest,
+        checkRuns: checkRuns.map(({ checkKey, name }) => ({ checkKey, name })),
+    });
+    expect(withoutTimings(combined)).toEqual(withoutTimings(report));
 
     for (const mode of ["--changed", "--staged"]) {
         const partial = repo.run(mode, "--json");

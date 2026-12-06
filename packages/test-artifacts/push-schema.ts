@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 import { mimirConfig } from "./config.ts";
-import { count, positiveCount, relativePath, text } from "./fields.ts";
+import { count, positiveCount, relativePath, text, timestamp } from "./fields.ts";
 import { report, reportCase } from "./report-schema.ts";
 
 export const pushContract = 1;
@@ -90,6 +90,7 @@ const checkKey = text.check(
     ),
 );
 const optionalCheckKey = Schema.optionalKey(checkKey);
+const optionalTimestamp = Schema.optionalKey(Schema.NullOr(timestamp));
 
 // The two documents emitted by sindri quality --json-file.
 export const sindriResults = Schema.Union([
@@ -124,7 +125,14 @@ export const sindriResults = Schema.Union([
         exceptionCount: count,
         checks: Schema.Array(text),
         checkRuns: Schema.optionalKey(
-            Schema.Array(Schema.Struct({ checkKey, name: text })),
+            Schema.Array(
+                Schema.Struct({
+                    checkKey,
+                    name: text,
+                    startedAt: optionalTimestamp,
+                    finishedAt: optionalTimestamp,
+                }),
+            ),
         ),
     }).check(
         Schema.makeFilter(

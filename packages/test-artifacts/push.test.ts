@@ -239,7 +239,7 @@ it("sends both Sindri result shapes and retains the caller's ID and CI metadata 
     ]);
 });
 
-it("pushes distinct Sindri checks whose findings stay attached when commands are reordered", async () => {
+it("pushes timings and findings for distinct Sindri checks across retries and reordering", async () => {
     const root = mkdtempSync(join(tmpdir(), "sindri-push-test-"));
     const cli = fileURLToPath(new URL("../sindri/cli.ts", import.meta.url));
     const git = spawnSync("git", ["init", "--quiet"], { cwd: root });
@@ -250,7 +250,8 @@ it("pushes distinct Sindri checks whose findings stay attached when commands are
         command: [
             process.execPath,
             "-e",
-            `console.log('${file}(1,2): error TS2322: Wrong type');
+            `require('node:fs').writeFileSync('.git/${file}.time', new Date().toISOString());
+console.log('${file}(1,2): error TS2322: Wrong type');
 console.error('Raw failure ${code}'); process.exit(${code})`,
         ],
     });
@@ -294,6 +295,10 @@ console.error('Raw failure ${code}'); process.exit(${code})`,
             return results;
         };
         const results = evaluate([first, second, broken, clean, clean]);
+        const commandTime = (file: string) =>
+            readFileSync(join(root, ".git", `${file}.time`), "utf8");
+        const firstTime = commandTime("z.ts");
+        const secondTime = commandTime("a.ts");
         const input = { ...sindriMetadata, results };
         const bodies: unknown[] = [];
         vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -301,7 +306,11 @@ console.error('Raw failure ${code}'); process.exit(${code})`,
             return new Response(null, { status: 204 });
         });
         await Effect.runPromise(pushSindriResults(destination, input));
-        expect(bodies).toEqual([{ ...input, contract: 1 }]);
+        await Effect.runPromise(pushSindriResults(destination, input));
+        expect(bodies).toEqual([
+            { ...input, contract: 1 },
+            { ...input, contract: 1 },
+        ]);
         const decode = Schema.decodeUnknownSync(sindriResultsPush.fields.results);
         const report = decode(results);
         const repeatedReport = decode(
@@ -318,13 +327,38 @@ console.error('Raw failure ${code}'); process.exit(${code})`,
         const checks = report.checkRuns ?? [];
         expect(checks.map(({ name }) => name)).toEqual(report.checks);
         expect(new Set(checks.map(({ checkKey }) => checkKey)).size).toBe(8);
-        expect(repeatedReport.checkRuns).toHaveLength(checks.length);
-        expect(repeatedReport.checkRuns).toEqual(
-            expect.arrayContaining([...checks]),
+        const identity = ({ checkKey, name }: (typeof checks)[number]) => ({
+            checkKey,
+            name,
+        });
+        expect(repeatedReport.checkRuns?.map(identity)).toHaveLength(
+            checks.length,
         );
+        expect(repeatedReport.checkRuns?.map(identity)).toEqual(
+            expect.arrayContaining(checks.map(identity)),
+        );
+        for (const { startedAt, finishedAt } of [
+            ...checks,
+            ...(repeatedReport.checkRuns ?? []),
+        ]) {
+            expect(Date.parse(startedAt ?? "")).toBeLessThanOrEqual(
+                Date.parse(finishedAt ?? ""),
+            );
+        }
         const [, lint, , firstCheck, secondCheck, brokenCheck] = checks;
         if (!lint || !firstCheck || !secondCheck || !brokenCheck)
             throw new Error("Missing check in the inventory");
+        for (const [check, time] of [
+            [firstCheck, firstTime],
+            [secondCheck, secondTime],
+        ] as const) {
+            expect(Date.parse(check.startedAt ?? "")).toBeLessThanOrEqual(
+                Date.parse(time),
+            );
+            expect(Date.parse(check.finishedAt ?? "")).toBeGreaterThanOrEqual(
+                Date.parse(time),
+            );
+        }
         const diagnostics = report.diagnostics
             .filter(({ tool }) => tool === "oxlint")
             .map(({ file, rule, checkKey }) => [file, rule, checkKey]);
@@ -373,6 +407,13 @@ it("rejects duplicate check keys and findings with missing or unrelated keys", (
         diagnostics: [{ ...diagnostic, checkKey: check.checkKey }],
     };
     expect(Schema.is(schema)(keyedReport)).toBe(true);
+    const unknownTiming = {
+        ...keyedReport,
+        checkRuns: [{ ...check, startedAt: null, finishedAt: null }],
+    };
+    expect(Schema.decodeUnknownSync(schema)(unknownTiming)).toEqual(
+        unknownTiming,
+    );
     for (const results of [
         { ...keyedReport, checkRuns: [check, check] },
         { ...report, checkRuns: [check] },

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { Effect, type FileSystem } from "effect";
+import { Clock, Effect, type FileSystem } from "effect";
 import picomatch from "picomatch";
 
 import { commandFailure } from "./command-diagnostics.ts";
@@ -20,6 +20,20 @@ const locationOrder = (a: Diagnostic, b: Diagnostic) =>
     a.rule.localeCompare(b.rule);
 
 const sindriCheck = { name: "sindri", checkKey: "builtin:sindri" };
+
+const utcNow = Effect.map(Clock.currentTimeMillis, (ms) =>
+    new Date(ms).toISOString(),
+);
+
+const timeCheck = Effect.fnUntraced(function* <A, E, R>(
+    identity: { name: string; checkKey: string },
+    task: Effect.Effect<A, E, R>,
+) {
+    const startedAt = yield* utcNow;
+    const result = yield* Effect.result(task);
+    const finishedAt = yield* utcNow;
+    return { checkRun: { ...identity, startedAt, finishedAt }, result };
+});
 
 export const runQuality = Effect.fnUntraced(function* (
     { root, file: configFile, config }: SindriContext,
@@ -82,25 +96,19 @@ export const runQuality = Effect.fnUntraced(function* (
     const settled = yield* Effect.all(
         [
             ...analyzers.map(({ name, task }) =>
-                task.pipe(
-                    Effect.result,
-                    Effect.map((result) => ({
+                timeCheck({ name, checkKey: `builtin:${name}` }, task).pipe(
+                    Effect.map((run) => ({
+                        ...run,
                         kind: "analyzer" as const,
-                        name,
-                        checkKey: `builtin:${name}`,
-                        result,
                     })),
                 ),
             ),
             ...commands.map(({ name, checkKey, format, task }) =>
-                task.pipe(
-                    Effect.result,
-                    Effect.map((result) => ({
+                timeCheck({ name, checkKey }, task).pipe(
+                    Effect.map((run) => ({
+                        ...run,
                         kind: "command" as const,
-                        name,
-                        checkKey,
                         format,
-                        result,
                     })),
                 ),
             ),
@@ -118,7 +126,11 @@ export const runQuality = Effect.fnUntraced(function* (
     const toolFailures: { checkKey: string; tool: string; message: string }[] =
         [];
     for (const item of settled) {
-        const { kind, name, checkKey, result } = item;
+        const {
+            kind,
+            checkRun: { name, checkKey },
+            result,
+        } = item;
         if (result._tag === "Failure") {
             const error = result.failure;
             if (error instanceof SourceConfigError)
@@ -145,24 +157,41 @@ export const runQuality = Effect.fnUntraced(function* (
         }
     }
     const exceptions = config.quality.exceptions ?? [];
+    const checkRuns = settled.map(({ checkRun }) => checkRun);
+    const sorted = diagnostics.sort(locationOrder);
+    const exceptionStart = exceptions.length > 0 ? yield* utcNow : undefined;
     // Apply exceptions before narrowing analyzer findings to the selected files.
     const findings = applyExceptions(
-        diagnostics.sort(locationOrder),
+        sorted,
         exceptions,
         (rule) =>
             !toolFailures.some(
                 ({ checkKey }) => checkKey === `builtin:${rule.split("/")[0]}`,
             ),
         sindriCheck.checkKey,
-    ).filter((item) => !partial || selectedSet.has(item.file));
-    const checkRuns = settled.map(({ name, checkKey }) => ({ name, checkKey }));
-    if (exceptions.length > 0 && !graphEnabled) checkRuns.push(sindriCheck);
+    );
+    if (exceptionStart !== undefined) {
+        const finishedAt = yield* utcNow;
+        const graphRun = checkRuns.find(
+            ({ checkKey }) => checkKey === sindriCheck.checkKey,
+        );
+        if (graphRun) graphRun.finishedAt = finishedAt;
+        else
+            checkRuns.push({
+                ...sindriCheck,
+                startedAt: exceptionStart,
+                finishedAt,
+            });
+    }
     return {
-        diagnostics: [...findings, ...commandDiagnostics].sort(locationOrder),
+        diagnostics: [
+            ...findings.filter((item) => !partial || selectedSet.has(item.file)),
+            ...commandDiagnostics,
+        ].sort(locationOrder),
         commandViolations,
         toolFailures,
         exceptionCount: exceptions.length,
-        checks: settled.map(({ name }) => name),
+        checks: settled.map(({ checkRun }) => checkRun.name),
         checkRuns,
     };
 });
