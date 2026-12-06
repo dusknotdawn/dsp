@@ -17,7 +17,7 @@ Use Node >=26 and pnpm 12.4.2. Run these commands from the repository root:
 
 Test harnesses use only `TEST_DATABASE_URL`. Its role owns the template, can create and drop databases, and can terminate sessions on the template.
 
-Database self-tests may create or modify only `dusk_shared_test` and its worker copies on localhost:5432. They flush Redis databases from the `REDIS_URL` index upward; point it at a dedicated Redis. Credentials stay outside tracked files. Product owners handle changes in their repositories; shared-package work belongs here.
+Database self-tests may create or modify only `dusk_shared_test` and databases named `dusk_shared_test_*` on localhost:5432, such as worker copies and scenario fixtures. They flush Redis databases from the `REDIS_URL` index upward; point it at a dedicated Redis. Credentials stay outside tracked files. Product owners handle changes in their repositories; shared-package work belongs here.
 
 ## How we work here
 

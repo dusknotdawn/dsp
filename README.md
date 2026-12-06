@@ -8,7 +8,7 @@ Shared database, quality and test packages for Dusk's products. Packages ship Ty
 | [`@dusk/sindri`](packages/sindri/README.md)                 | `sindri quality`: the product's own oxfmt, oxlint and Knip, import-graph checks and product commands                           |
 | [`@dusk/test-artifacts`](packages/test-artifacts/README.md) | The `mimir.json` schema and the `.reports/` folder contract                                                                    |
 | [`@dusk/test-reporters`](packages/test-reporters/README.md) | Vitest and Playwright reporters, and journeys with actors and steps                                                            |
-| [`@dusk/test-db`](packages/test-db/README.md)               | Worker database copies, Redis claims, table resets and Vitest presets                                                          |
+| [`@dusk/test-db`](packages/test-db/README.md)               | Worker copies, scenario templates, Redis claims, resets, Vitest presets                                                        |
 | [`@dusk/test-effect`](packages/test-effect/README.md)       | A deterministic clock and id layer                                                                                             |
 | [`@dusk/test-property`](packages/test-property/README.md)   | Property checks with replay commands, and boundary probes                                                                      |
 | [`@dusk/test-browser`](packages/test-browser/README.md)     | Fresh requests, cookie and TOTP helpers, local S3 and HTTP fakes, SvelteKit test-route guards and remote-function interception |
@@ -57,7 +57,7 @@ The reporter self-tests in `pnpm test:unit` launch Playwright, so they need Chro
 Run the local test commands from the repository root with Heimdall. `heim env run dusk-shared/dev -- pnpm test:db` injects the Infisical dev values. [`.env.example`](.env.example) lists the keys. GitHub Actions uses its own Postgres and Redis services.
 
 - `NODE_ENV=test`.
-- `TEST_DATABASE_URL`: a loopback Postgres URL naming `dusk_shared_test` on port 5432. Its role owns the template, can create and drop databases, and can terminate sessions on the template. The self-tests create, modify and drop only `dusk_shared_test` and its worker copies.
+- `TEST_DATABASE_URL`: a loopback Postgres URL naming `dusk_shared_test` on port 5432. Its role owns the template, can create and drop databases, and can terminate sessions on the template. The self-tests create, modify and drop only `dusk_shared_test` and databases named `dusk_shared_test_*`: worker copies, scenario fixtures and their scenario templates.
 - `TEST_DATABASE_ADMIN_URL`: the local Postgres maintenance URL for manual setup. The tests use `TEST_DATABASE_URL`.
 - `REDIS_URL`: a plaintext `redis://` loopback URL with a database index above zero. The self-tests flush Redis databases from that index upward, so point it at a dedicated Redis instance. Without it, the Redis claim test fails with a message asking for it.
 - `TEST_DB_LANE`: optional. Set a distinct value for each concurrent run that shares the template.

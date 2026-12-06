@@ -14,6 +14,8 @@ import {
 export type WorkerDatabase = {
     name: string;
     url: string;
+    /** The migrated template this database was copied from. */
+    template: string;
 };
 
 export type WorkerDatabases = {
@@ -26,7 +28,11 @@ export type WorkerDatabaseOptions<E = unknown, R = never> = {
     count: number;
     lane?: string | undefined;
     /** Runs once under the template lock, before copying. Creates a missing template first. */
-    setup?: ((database: WorkerDatabase) => Effect.Effect<void, E, R>) | undefined;
+    setup?:
+        | ((
+              database: Omit<WorkerDatabase, "template">,
+          ) => Effect.Effect<void, E, R>)
+        | undefined;
 };
 
 type DatabaseGrant = {
@@ -36,14 +42,17 @@ type DatabaseGrant = {
     grantable: boolean;
 };
 
-const workerCopyComment = "dusk-test-db worker copy";
+export const workerCopyComment = "dusk-test-db worker copy";
+
+export function isWorkerDatabaseName(database: string) {
+    return /^[a-zA-Z_][a-zA-Z0-9_]*_[a-zA-Z0-9_]+_w[1-9]\d*$/.test(database);
+}
 
 export const isWorkerDatabase = Effect.fnUntraced(function* (
     db: TestPostgres,
     database: string,
 ) {
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*_[a-zA-Z0-9_]+_w[1-9]\d*$/.test(database))
-        return false;
+    if (!isWorkerDatabaseName(database)) return false;
     const { rows } = yield* db.query<{ worker: boolean }>(
         `SELECT shobj_description(oid, 'pg_database') = $2 AS worker
            FROM pg_database WHERE datname = $1 AND datname = current_database()`,
@@ -85,7 +94,7 @@ const planCopies = Effect.fnUntraced(function* <E = never, R = never>(
     return { ...target, lane, count: options.count, setup: options.setup };
 });
 
-function lockTemplate(db: TestPostgres, name: string) {
+export function lockTemplate(db: TestPostgres, name: string) {
     return db.query(
         "SELECT pg_advisory_lock(hashtext('dusk-test-db-template'), hashtext($1))",
         [name],
@@ -207,7 +216,11 @@ const createCopies = Effect.fnUntraced(function* <E = never, R = never>(
     yield* Effect.scoped(copyTemplate(db, database, names, copiesScope));
     return {
         lane,
-        databases: names.map((name) => ({ name, url: withDatabase(url, name) })),
+        databases: names.map((name) => ({
+            name,
+            url: withDatabase(url, name),
+            template: database,
+        })),
     };
 });
 
@@ -218,16 +231,52 @@ const copyTemplate = Effect.fnUntraced(function* (
     copiesScope: Scope.Scope,
 ) {
     const template = quoteIdentifier(database);
-    const { rows } = yield* db.query<{ datallowconn: boolean; owner: string }>(
-        "SELECT datallowconn, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1",
-        [database],
-    );
-    if (rows[0]?.datallowconn !== true)
+    const access = yield* readTemplateAccess(db, database);
+    if (!access.allowsConnections)
         return yield* new TestTargetError({
             message:
                 "The migrated test template must exist and allow connections",
         });
-    const owner = quoteRole(rows[0].owner);
+    yield* Effect.acquireRelease(
+        db.query(`ALTER DATABASE ${template} ALLOW_CONNECTIONS false`),
+        () =>
+            db
+                .query(`ALTER DATABASE ${template} ALLOW_CONNECTIONS true`)
+                .pipe(Effect.orDie),
+    );
+    yield* disconnectSessions(db, database);
+    for (const name of names) {
+        const copy = quoteIdentifier(name);
+        yield* Effect.acquireRelease(
+            createWorkerCopy(db, database, name, access),
+            () =>
+                db
+                    .query(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`)
+                    .pipe(Effect.orDie),
+        ).pipe(Scope.provide(copiesScope));
+    }
+});
+
+export type TemplateAccess = {
+    owner: string;
+    grants: DatabaseGrant[];
+    allowsConnections: boolean;
+};
+
+/** Worker copies take the template's owner and CONNECT, CREATE and TEMPORARY grants. */
+export const readTemplateAccess = Effect.fnUntraced(function* (
+    db: TestPostgres,
+    database: string,
+) {
+    const { rows } = yield* db.query<{ datallowconn: boolean; owner: string }>(
+        "SELECT datallowconn, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1",
+        [database],
+    );
+    const template = rows[0];
+    if (template === undefined)
+        return yield* new TestTargetError({
+            message: "The migrated test template must exist",
+        });
     const { rows: grants } = yield* db.query<DatabaseGrant>(
         `SELECT x.grantee = 0 AS "isPublic", r.rolname AS "roleName",
                 x.privilege_type AS privilege, x.is_grantable AS grantable
@@ -237,14 +286,26 @@ const copyTemplate = Effect.fnUntraced(function* (
          WHERE d.datname = $1`,
         [database],
     );
+    for (const grant of grants)
+        if (
+            (!grant.isPublic && !grant.roleName) ||
+            !["CONNECT", "CREATE", "TEMPORARY"].includes(grant.privilege)
+        )
+            return yield* new TestTargetError({
+                message: "Unexpected template database grant",
+            });
+    return {
+        owner: template.owner,
+        grants,
+        allowsConnections: template.datallowconn,
+    } satisfies TemplateAccess;
+});
 
-    yield* Effect.acquireRelease(
-        db.query(`ALTER DATABASE ${template} ALLOW_CONNECTIONS false`),
-        () =>
-            db
-                .query(`ALTER DATABASE ${template} ALLOW_CONNECTIONS true`)
-                .pipe(Effect.orDie),
-    );
+/** Terminate every session on a database that refuses new connections, then wait for them to leave. */
+export const disconnectSessions = Effect.fnUntraced(function* (
+    db: TestPostgres,
+    database: string,
+) {
     yield* db.query(
         "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()",
         [database],
@@ -255,41 +316,44 @@ const copyTemplate = Effect.fnUntraced(function* (
             "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = $1",
             [database],
         );
-        if (sessions[0]?.count === 0) break;
+        if (sessions[0]?.count === 0) return;
         if ((yield* Clock.currentTimeMillis) >= deadline)
             return yield* new TestTargetError({
-                message:
-                    "Test template sessions remain connected after the disconnect deadline",
+                message: `Sessions on ${database} remain connected after the disconnect deadline`,
             });
         yield* Effect.sleep(50);
     }
-    for (const name of names) {
-        const copy = quoteIdentifier(name);
-        yield* Effect.acquireRelease(
-            db.query(
-                `CREATE DATABASE ${copy} OWNER ${owner} TEMPLATE ${template} ALLOW_CONNECTIONS true`,
-            ),
-            () =>
-                db.query(`DROP DATABASE ${copy} WITH (FORCE)`).pipe(Effect.orDie),
-        ).pipe(Scope.provide(copiesScope));
+});
+
+/** Copy `source` into a worker database. A failure after `CREATE DATABASE` drops the copy. */
+export const createWorkerCopy = Effect.fnUntraced(function* (
+    db: TestPostgres,
+    source: string,
+    name: string,
+    access: TemplateAccess,
+) {
+    const copy = quoteIdentifier(name);
+    const owner = quoteRole(access.owner);
+    yield* db.query(
+        `CREATE DATABASE ${copy} OWNER ${owner} TEMPLATE ${quoteIdentifier(source)} ALLOW_CONNECTIONS true`,
+    );
+    yield* Effect.gen(function* () {
         yield* db.query(`COMMENT ON DATABASE ${copy} IS '${workerCopyComment}'`);
         yield* db.query(`REVOKE ALL ON DATABASE ${copy} FROM PUBLIC, ${owner}`);
-        for (const grant of grants) {
-            const grantee = grant.isPublic
-                ? "PUBLIC"
-                : grant.roleName
-                  ? quoteRole(grant.roleName)
-                  : undefined;
-            if (
-                !grantee ||
-                !["CONNECT", "CREATE", "TEMPORARY"].includes(grant.privilege)
-            )
-                return yield* new TestTargetError({
-                    message: "Unexpected template database grant",
-                });
+        for (const grant of access.grants) {
+            const grantee =
+                grant.isPublic || grant.roleName === null
+                    ? "PUBLIC"
+                    : quoteRole(grant.roleName);
             yield* db.query(
                 `GRANT ${grant.privilege} ON DATABASE ${copy} TO ${grantee}${grant.grantable ? " WITH GRANT OPTION" : ""}`,
             );
         }
-    }
+    }).pipe(
+        Effect.onError(() =>
+            db
+                .query(`DROP DATABASE IF EXISTS ${copy} WITH (FORCE)`)
+                .pipe(Effect.ignore),
+        ),
+    );
 });
