@@ -2,18 +2,12 @@ import { spawnSync } from "node:child_process";
 import {
     appendFileSync,
     existsSync,
-    mkdtempDisposableSync,
     mkdirSync,
     readdirSync,
     readFileSync,
     writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-
-const apiKey = process.env.MIMIR_API_KEY;
-delete process.env.MIMIR_API_KEY;
 
 const browserReports = "ci-reports/browser-blob";
 const reportJobs = {
@@ -188,27 +182,14 @@ if (report) writeShardResult(report, shard, "failed");
 const installStatus = run("pnpm", "install", "--frozen-lockfile");
 if (installStatus !== 0) process.exit(installStatus);
 
-let pushResults;
-if (apiKey) {
-    try {
-        const { startMimirPush } = await import("./ci-mimir.mjs");
-        pushResults = startMimirPush(apiKey);
-    } catch {
-        console.warn("Mimir warning: could not initialize result submission");
-    }
-} else if (process.env.GITHUB_ACTIONS === "true" || process.env.MIMIR_URL) {
-    console.warn("Mimir warning: MIMIR_API_KEY is missing");
-}
-
 let status = 0;
-async function stage(args, sindriFile) {
+function stage(args) {
     const result = run("pnpm", ...args);
     status ||= result;
-    await pushResults?.(sindriFile);
 }
 
 if (job === "browser") {
-    await stage([
+    stage([
         "exec",
         "turbo",
         "test:browser",
@@ -239,20 +220,14 @@ if (job === "browser") {
     }
     process.env.NODE_ENV = "test";
     if (job === "db") {
-        await stage([
-            "test:db",
-            "--continue=always",
-            ...scope,
-            ...vitestArgs(shard),
-        ]);
+        stage(["test:db", "--continue=always", ...scope, ...vitestArgs(shard)]);
     } else {
         if (job === "gate") {
-            using results = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-"));
-            const file = join(results.path, "sindri.json");
-            await stage(["quality", "--json-file", file], file);
+            mkdirSync("ci-reports", { recursive: true });
+            stage(["quality", "--json-file", "ci-reports/sindri.json"]);
         }
         if (job === "unit" || process.env.CI_UNIT_SHARDED !== "1") {
-            await stage([
+            stage([
                 "test:unit",
                 "--continue=always",
                 ...scope,

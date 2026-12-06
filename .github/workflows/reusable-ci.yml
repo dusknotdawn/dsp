@@ -24,7 +24,7 @@ on:
                 type: number
                 default: 1
             mimir-url:
-                description: Optional Mimir ingest URL for the caller's CI scripts
+                description: Optional Mimir URL. Only the production ingest origin is trusted
                 type: string
 
 env:
@@ -32,6 +32,9 @@ env:
     PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN: "false"
     TEST_DATABASE_URL: ${{ inputs.postgres && 'postgresql://ci:ci-local-only@localhost:5432/ci_test' || '' }}
     REDIS_URL: ${{ inputs.postgres && 'redis://127.0.0.1:6379/1' || '' }}
+
+permissions:
+    contents: read
 
 jobs:
     gate:
@@ -86,39 +89,20 @@ jobs:
             - &setup-bun
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-            - &fetch-mimir-key
-              name: Fetch Mimir ingest key
-              if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
-              uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
-              continue-on-error: true
-              timeout-minutes: 1
-              with:
-                  method: oidc
-                  identity-id: 22aa3a55-d031-4329-9666-d88e48d28e92
-                  oidc-audience: infisical-ci
-                  project-slug: infra
-                  env-slug: prod
-                  secret-name: MIMIR_CI_INGEST_KEY
-                  include-imports: "false"
-            - &scope-mimir-key
-              name: Limit Mimir key to the CI stage
-              id: mimir-key
-              if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
-              shell: bash
-              run: |
-                  # The action masks the key and exports it through GITHUB_ENV.
-                  printf 'MIMIR_CI_INGEST_KEY=\n' >> "$GITHUB_ENV"
-                  if [[ -z "${MIMIR_CI_INGEST_KEY:-}" || "$MIMIR_CI_INGEST_KEY" == *[$'\r\n']* ]]; then
-                      echo '::warning::Mimir ingest key unavailable. CI will continue without submitting results.'
-                  else
-                      printf 'key=%s\n' "$MIMIR_CI_INGEST_KEY" >> "$GITHUB_OUTPUT"
-                  fi
             - run: pnpm ci:gate
-              env: &mimir-env
-                  MIMIR_API_KEY: ${{ steps.mimir-key.outputs.key }}
-                  MIMIR_URL: ${{ inputs.mimir-url }}
-                  DSP_CI_JOB_ID: ${{ job.check_run_id }}
-                  DSP_PIN: ${{ job.workflow_sha }}
+            - &upload-mimir-results
+              name: Upload Mimir results
+              if: ${{ always() && env.DSP_CI_AGGREGATE_ONLY != 'true' }}
+              continue-on-error: true
+              uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+              with:
+                  name: dsp-mimir-${{ github.run_attempt }}-${{ job.check_run_id }}
+                  path: |
+                      mimir.json
+                      ci-reports/sindri.json
+                      .reports/
+                  if-no-files-found: ignore
+                  include-hidden-files: true
             - &check-pnpm-store
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               name: Check whether the caller populated the pnpm store
@@ -196,10 +180,8 @@ jobs:
               with:
                   path: ~/.cache/ms-playwright
                   key: ${{ steps.playwright-cache.outputs.key }}
-            - *fetch-mimir-key
-            - *scope-mimir-key
             - run: pnpm ci:browser
-              env: *mimir-env
+            - *upload-mimir-results
             - *check-pnpm-store
             - name: Upload browser report
               if: ${{ always() }}
@@ -316,11 +298,9 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
-            - *fetch-mimir-key
-            - *scope-mimir-key
             - id: shard-tests
               run: pnpm ci:unit
-              env: *mimir-env
+            - *upload-mimir-results
             - *check-pnpm-store
             - &record-shard-result
               name: Record shard test result
@@ -446,11 +426,9 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
-            - *fetch-mimir-key
-            - *scope-mimir-key
             - id: shard-tests
               run: pnpm ci:db
-              env: *mimir-env
+            - *upload-mimir-results
             - *check-pnpm-store
             - *record-shard-result
             - *upload-shard-results
@@ -484,12 +462,66 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
-            - *fetch-mimir-key
-            - *scope-mimir-key
             - run: pnpm ci:db
               if: ${{ inputs.db-shards == 1 }}
-              env: *mimir-env
+            - *upload-mimir-results
             - *check-pnpm-store
             - *download-shard-results
             - *extract-shard-reports
             - *summarize-shards
+
+    submit-mimir:
+        name: submit Mimir results
+        needs: [gate, db, db-shard, unit-shard, browser-shard]
+        if: ${{ !cancelled() }}
+        permissions:
+            actions: read
+            contents: read
+            id-token: write
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - name: Validate trusted submission source and destination
+              shell: bash
+              env:
+                  DSP_REPOSITORY: ${{ job.workflow_repository }}
+                  DSP_SHA: ${{ job.workflow_sha }}
+                  MIMIR_URL: ${{ inputs.mimir-url }}
+              run: |
+                  [[ "${DSP_REPOSITORY,,}" == dusknotdawn/dsp && "$DSP_SHA" =~ ^[0-9a-f]{40}$ ]]
+                  if [[ -n "$MIMIR_URL" && "$MIMIR_URL" != https://mimir.emetaline.com && "$MIMIR_URL" != https://mimir.emetaline.com/ ]]; then
+                      echo "::error::The Mimir ingest key is scoped to https://mimir.emetaline.com."
+                      exit 1
+                  fi
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  repository: dusknotdawn/dsp
+                  ref: ${{ job.workflow_sha }}
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+              with:
+                  node-version-file: package.json
+                  package-manager-cache: false
+            - run: pnpm install --frozen-lockfile --ignore-scripts
+            - name: Fetch Mimir ingest key
+              uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+              timeout-minutes: 1
+              with:
+                  method: oidc
+                  identity-id: 22aa3a55-d031-4329-9666-d88e48d28e92
+                  oidc-audience: infisical-ci
+                  project-slug: infra
+                  env-slug: prod
+                  secret-name: MIMIR_CI_INGEST_KEY
+                  include-imports: "false"
+            - name: Submit archived results
+              shell: bash
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  DSP_SUBMISSION_JOB_ID: ${{ job.check_run_id }}
+                  DSP_PIN: ${{ job.workflow_sha }}
+              run: |
+                  export MIMIR_API_KEY="${MIMIR_CI_INGEST_KEY:?Mimir ingest key missing}"
+                  unset MIMIR_CI_INGEST_KEY
+                  node scripts/ci-mimir.mjs
