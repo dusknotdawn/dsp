@@ -64,7 +64,7 @@ async function runGate(
             });
             yield* writer.append({
                 key: "determinism",
-                title: ["uses a deterministic clock"],
+                title: ["uses a deterministic clock with NUL (\0)"],
                 file: "packages/test-effect/determinism.test.ts",
                 module: "test-effect",
                 attempt: 1,
@@ -219,18 +219,26 @@ esac
                 data: JSON.parse(body),
             });
             if (request.url === "/api/reports") {
-                response.writeHead(200).end('{"attachments":[]}');
+                if (qualityExit) {
+                    response.writeHead(200).end('{"attachments":[]}');
+                } else {
+                    response.writeHead(409).end(
+                        JSON.stringify({
+                            error: `Report uses <invalid kind> (100%)\n${key}`,
+                        }),
+                    );
+                }
             } else if (qualityExit && pushes.length === 1) {
                 response.writeHead(503).end();
-            } else if (qualityExit) {
-                response.writeHead(204).end();
             } else {
-                response
-                    .writeHead(409)
-                    .end(JSON.stringify({ error: "Update the DSP pin" }));
+                response.writeHead(204).end();
             }
         });
     });
+    const previousSummary = process.env.GITHUB_STEP_SUMMARY;
+    const summaryFile = join(cwd, "summary.md");
+    writeFileSync(summaryFile, "");
+    process.env.GITHUB_STEP_SUMMARY = summaryFile;
     try {
         await new Promise((resolve) => receiver.listen(0, "127.0.0.1", resolve));
         const url = `http://127.0.0.1:${receiver.address().port}`;
@@ -247,9 +255,9 @@ esac
             destination: { apiKey: key, url },
             dspPin: "a".repeat(40),
         };
-        const submissionSucceeded = await submitMimirRun(options);
+        await submitMimirRun(options);
         if (replay) {
-            assert.equal(await submitMimirRun(options), true);
+            await submitMimirRun(options);
         }
         assert.deepEqual(
             pushes.map(({ path }) => path),
@@ -279,30 +287,45 @@ esac
         assert.deepEqual(pushes[0].data.results, result);
         assert.equal(pushes.at(-1).data.report.id, reportId);
         assert.equal(pushes.at(-1).data.cases[0].key, "determinism");
+        assert.deepEqual(pushes.at(-1).data.cases[0].title, [
+            "uses a deterministic clock with NUL (\\0)",
+        ]);
         assert.equal(pushes[0].data.branch, "trusted-branch");
         assert.equal(pushes[0].data.sha, "b".repeat(40));
-        return { submissionSucceeded, pushes };
+        return { summary: readFileSync(summaryFile, "utf8"), reportId, pushes };
     } finally {
+        if (previousSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+        else process.env.GITHUB_STEP_SUMMARY = previousSummary;
         receiver.close();
     }
 }
 
 await test("failed quality leaves its result and unit reports for retries and archive replays", async () => {
-    const { submissionSucceeded, pushes } = await runGate(2, { replay: true });
-    assert.equal(submissionSucceeded, true);
+    const { pushes, summary } = await runGate(2, { replay: true });
+    assert.equal(summary, "");
     assert.equal(pushes[0].data.submissionId, pushes[1].data.submissionId);
     assert.equal(pushes[0].data.submissionId, pushes[3].data.submissionId);
 });
 
-await test("Mimir rejection fails submission while the gate stays green and reports still arrive", async () => {
-    const { submissionSucceeded } = await runGate(0);
-    assert.equal(submissionSucceeded, false);
+await test("a rejected report warns with the HTTP status and API message", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const { reportId, summary } = await runGate(0);
+    const prefix = `Mimir: Report ${reportId} for GitHub job 456: HTTP 409: Report uses`;
+    assert.deepEqual(
+        warn.mock.calls.map(({ arguments: args }) => args),
+        [[`::warning::${prefix} <invalid kind> (100%25) ***`]],
+    );
+    assert.equal(summary, `<p>${prefix} &lt;invalid kind&gt; (100%) ***</p>\n`);
 });
 
-await test("a missing producer artifact fails submission after delivering a healthy archive", async () => {
-    const { submissionSucceeded, pushes } = await runGate(2, {
-        missingArchive: true,
-    });
-    assert.equal(submissionSucceeded, false);
+await test("a missing producer artifact warns and still delivers the healthy archive", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const { summary, pushes } = await runGate(2, { missingArchive: true });
+    const message = "Mimir: Missing expected artifact dsp-mimir-1-457";
+    assert.deepEqual(
+        warn.mock.calls.map(({ arguments: args }) => args),
+        [[`::warning::${message}`]],
+    );
+    assert.equal(summary, `<p>${message}</p>\n`);
     assert.equal(pushes.at(-1).data.ci.jobId, 456);
 });

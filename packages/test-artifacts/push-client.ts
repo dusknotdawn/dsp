@@ -163,6 +163,13 @@ export const pushReport = Effect.fnUntraced(function* (
         const body = yield* decodeReportPush({
             contract: pushContract,
             ...input,
+            // Test titles can contain literal NUL, which PostgreSQL rejects.
+            cases: input.cases.map((item) => ({
+                ...item,
+                title: item.title.map((title) =>
+                    title.replaceAll("\0", "\\0").toWellFormed(),
+                ),
+            })),
             ...(options.ci === undefined ? {} : { ci: options.ci }),
         }).pipe(
             Effect.mapError(
@@ -195,7 +202,11 @@ export const pushReport = Effect.fnUntraced(function* (
                     Effect.sync(() => {
                         pendingAttachments.push({
                             path: item.path,
-                            message: error.message,
+                            message:
+                                error instanceof PushError &&
+                                error.status !== undefined
+                                    ? `HTTP ${error.status}: ${error.message}`
+                                    : error.message,
                         });
                     }),
                 ),

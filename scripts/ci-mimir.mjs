@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+    appendFileSync,
     createWriteStream,
     existsSync,
     mkdtempDisposableSync,
@@ -21,7 +22,27 @@ const decodeConfig = Schema.decodeUnknownSync(
     { onExcessProperty: "error" },
 );
 
-async function submit(label, jobId, effect) {
+function warnMimir(message, ...secrets) {
+    for (const secret of secrets) {
+        if (secret) message = message.replaceAll(secret, "***");
+    }
+    const warning = `Mimir: ${message.replace(/\s+/gu, " ")}`;
+    console.warn(`::warning::${warning.replaceAll("%", "%25")}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+        const html = warning
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;");
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `<p>${html}</p>\n`);
+    }
+}
+
+function errorMessage(error) {
+    const message = error?.message || "Unknown error";
+    return error?.status ? `HTTP ${error.status}: ${message}` : message;
+}
+
+async function submit(label, jobId, effect, warn, reportId) {
     try {
         const result = await Effect.runPromise(
             effect.pipe(
@@ -39,18 +60,10 @@ async function submit(label, jobId, effect) {
             ),
         );
         console.log(`Mimir ${label} submission accepted (GitHub job ${jobId})`);
-        return { result };
+        return result;
     } catch (error) {
-        // A server error body can contain secrets. Log only known messages and status.
-        const reason =
-            error.message === "Update the DSP pin"
-                ? "Update the DSP pin"
-                : error.status
-                  ? `HTTP ${error.status}`
-                  : "could not submit results";
-        console.warn(
-            `Mimir warning: ${label} for GitHub job ${jobId}: ${reason}`,
-        );
+        const name = reportId ? `${label} ${reportId}` : label;
+        warn(`${name} for GitHub job ${jobId}: ${errorMessage(error)}`);
     }
 }
 
@@ -75,15 +88,14 @@ function sindriSubmissionId({ repository, runId, attempt, jobId }) {
     ].join("-");
 }
 
-async function submitArchive(destination, directory, ci, sha, branch) {
-    let success = true;
+async function submitArchive(destination, directory, ci, sha, branch, warn) {
     const sindriFile = join(directory, "ci-reports", "sindri.json");
     if (existsSync(sindriFile)) {
         try {
             const { project, name, modules } = decodeConfig(
                 readFileSync(join(directory, "mimir.json"), "utf8"),
             );
-            const result = await submit(
+            await submit(
                 "Sindri",
                 ci.jobId,
                 pushSindriResults(destination, {
@@ -96,13 +108,12 @@ async function submitArchive(destination, directory, ci, sha, branch) {
                     results: JSON.parse(readFileSync(sindriFile, "utf8")),
                     ci,
                 }),
+                warn,
             );
-            success = result !== undefined;
-        } catch {
-            console.warn(
-                `Mimir warning: could not read Sindri results for GitHub job ${ci.jobId}`,
+        } catch (error) {
+            warn(
+                `Could not read Sindri results for GitHub job ${ci.jobId}: ${errorMessage(error)}`,
             );
-            success = false;
         }
     }
 
@@ -110,25 +121,23 @@ async function submitArchive(destination, directory, ci, sha, branch) {
     if (existsSync(reports)) {
         for (const entry of readdirSync(reports, { withFileTypes: true })) {
             if (!entry.isDirectory()) continue;
-            const submission = await submit(
+            const snapshot = await submit(
                 "Report",
                 ci.jobId,
                 pushReport(destination, {
                     directory: join(reports, entry.name),
                     ci,
                 }),
+                warn,
+                entry.name,
             );
-            if (!submission) success = false;
-            const snapshot = submission?.result;
-            if (snapshot?.pendingAttachments.length) {
-                console.warn(
-                    `Mimir warning: GitHub job ${ci.jobId} has ${snapshot.pendingAttachments.length} pending attachments`,
+            for (const attachment of snapshot?.pendingAttachments ?? []) {
+                warn(
+                    `Report ${entry.name} for GitHub job ${ci.jobId}, pending attachment ${attachment.path}: ${attachment.message}`,
                 );
-                success = false;
             }
         }
     }
-    return success;
 }
 
 async function githubGet(github, path) {
@@ -158,6 +167,8 @@ async function listRunItems(github, path, key) {
 }
 
 export async function submitMimirRun({ github, destination, dspPin }) {
+    const warn = (message) =>
+        warnMimir(message, destination.apiKey, github.token);
     const run = `/repos/${github.repository}/actions/runs/${github.runId}`;
     const [jobs, artifacts] = await Promise.all([
         listRunItems(github, `${run}/jobs?filter=all`, "jobs"),
@@ -199,13 +210,11 @@ export async function submitMimirRun({ github, destination, dspPin }) {
             )
             .map((artifact) => [artifact.name, artifact]),
     );
-    let success = true;
     let count = 0;
     for (const [name, job] of producers) {
         const artifact = archives.get(name);
         if (!artifact) {
-            console.warn(`Mimir warning: missing expected artifact ${name}`);
-            success = false;
+            warn(`Missing expected artifact ${name}`);
             continue;
         }
         count++;
@@ -240,31 +249,26 @@ export async function submitMimirRun({ github, destination, dspPin }) {
                     stdio: "ignore",
                 },
             );
-            if (
-                !(await submitArchive(
-                    destination,
-                    directory,
-                    ci,
-                    job.head_sha,
-                    github.branch,
-                ))
-            ) {
-                success = false;
-            }
-        } catch {
-            console.warn(
-                `Mimir warning: could not process archive for GitHub job ${job.id}`,
+            await submitArchive(
+                destination,
+                directory,
+                ci,
+                job.head_sha,
+                github.branch,
+                warn,
             );
-            success = false;
+        } catch (error) {
+            warn(
+                `Could not process artifact ${name} for GitHub job ${job.id}: ${errorMessage(error)}`,
+            );
         }
     }
     console.log(`Mimir processed ${count} job artifact(s)`);
-    return success;
 }
 
 if (import.meta.main) {
     try {
-        const success = await submitMimirRun({
+        await submitMimirRun({
             github: {
                 api: process.env.GITHUB_API_URL,
                 token: process.env.GH_TOKEN,
@@ -281,11 +285,11 @@ if (import.meta.main) {
             },
             dspPin: process.env.DSP_PIN,
         });
-        if (!success) process.exitCode = 1;
-    } catch {
-        console.error(
-            "Mimir submission could not read the GitHub run or its artifacts",
+    } catch (error) {
+        warnMimir(
+            `Submission job ${process.env.DSP_SUBMISSION_JOB_ID}: ${errorMessage(error)}`,
+            process.env.MIMIR_API_KEY,
+            process.env.GH_TOKEN,
         );
-        process.exitCode = 1;
     }
 }
