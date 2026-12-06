@@ -42,7 +42,7 @@ const metadata = {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("follows a report to closure and retries a pending confirmation on the next snapshot", async () => {
+it("follows a report to closure and retries a transient attachment confirmation before advancing", async () => {
     const snapshots: PushSnapshot[] = [];
     const storageUrl = "https://storage.example.test/signed";
     const upload = {
@@ -95,7 +95,9 @@ it("follows a report to closure and retries a pending confirmation on the next s
                 seen.length === 1 ? "running" : "passed",
             );
             expect(input.ci).toEqual(ci);
-            return Response.json({ attachments: [upload] });
+            return Response.json({
+                attachments: input.report.status === "running" ? [upload] : [],
+            });
         });
 
         return yield* pushReport(destination, {
@@ -123,13 +125,10 @@ it("follows a report to closure and retries a pending confirmation on the next s
         "POST https://mimir.example.test/api/reports",
         "PUT https://storage.example.test/signed",
         "POST https://mimir.example.test/api/reports/attachments/stored",
-        "POST https://mimir.example.test/api/reports",
-        "PUT https://storage.example.test/signed",
         "POST https://mimir.example.test/api/reports/attachments/stored",
+        "POST https://mimir.example.test/api/reports",
     ]);
-    expect(snapshots[0]?.pendingAttachments).toEqual([
-        { path: upload.path, message: "Could not check the uploaded attachment" },
-    ]);
+    expect(snapshots[0]?.pendingAttachments).toEqual([]);
     expect(result).toEqual({
         status: "passed",
         caseCount: 0,

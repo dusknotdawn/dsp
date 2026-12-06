@@ -1,4 +1,4 @@
-import { Data, Effect, FileSystem, Path, Schema } from "effect";
+import { Data, Effect, FileSystem, Path, Schedule, Schema } from "effect";
 
 import { attachmentPath } from "./fields.ts";
 import {
@@ -134,7 +134,16 @@ const uploadAttachment = Effect.fnUntraced(function* (
             message: `Storage returned HTTP ${response.status}`,
             status: response.status,
         });
-    yield* post(base, apiKey, "/api/reports/attachments/stored", { id: item.id });
+    yield* post(base, apiKey, "/api/reports/attachments/stored", {
+        id: item.id,
+    }).pipe(
+        Effect.retry({
+            times: 1,
+            schedule: Schedule.spaced("1 second"),
+            while: ({ status }) =>
+                status === undefined || status === 429 || status >= 500,
+        }),
+    );
 });
 
 export const pushReport = Effect.fnUntraced(function* (

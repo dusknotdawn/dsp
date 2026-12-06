@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
     chmodSync,
     cpSync,
     mkdirSync,
     mkdtempDisposableSync,
+    readFileSync,
     renameSync,
     writeFileSync,
 } from "node:fs";
@@ -17,6 +18,8 @@ import { openReport, reportPush, sindriResultsPush } from "@dusk/test-artifacts"
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Effect, Schema } from "effect";
 
+import { submitMimirRun } from "./ci-mimir.mjs";
+
 const ciScript = new URL("ci.mjs", import.meta.url);
 const passingResult = {
     checks: ["typecheck"],
@@ -27,7 +30,10 @@ const passingResult = {
     exceptionCount: 0,
 };
 
-async function runGate(qualityExit) {
+async function runGate(
+    qualityExit,
+    { missingArchive = false, replay = false } = {},
+) {
     using workspace = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-test-"));
     const cwd = workspace.path;
     const git = (...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
@@ -70,7 +76,6 @@ async function runGate(qualityExit) {
             return writer.id;
         }).pipe(Effect.provide(NodeServices.layer)),
     );
-    mkdirSync(join(cwd, ".reports", "older-report"));
     const bin = join(cwd, "bin");
     mkdirSync(bin);
     const pnpm = join(bin, "pnpm");
@@ -97,9 +102,111 @@ esac
     renameSync(join(cwd, ".reports", reportId), join(cwd, "staged-report"));
     chmodSync(pnpm, 0o755);
 
+    const gate = spawnSync(process.execPath, [ciScript.pathname, "gate"], {
+        cwd,
+        env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            GITHUB_ACTIONS: "false",
+            GITHUB_EVENT_PATH: "",
+            CI_UNIT_SHARDED: "",
+            MIMIR_API_KEY: "",
+        },
+        encoding: "utf8",
+    });
+    assert.equal(gate.status, qualityExit, gate.stderr);
+
+    const archive = join(cwd, "results.zip");
+    writeFileSync(
+        join(cwd, "ci.json"),
+        '{"repository":"other/repository","jobId":999}',
+    );
+    execFileSync(
+        "python3",
+        [
+            "-I",
+            "-m",
+            "zipfile",
+            "-c",
+            archive,
+            "mimir.json",
+            "ci.json",
+            "ci-reports",
+            ".reports",
+        ],
+        { cwd },
+    );
+
     const pushes = [];
     const key = "test-key-not-for-logs";
     const receiver = createServer((request, response) => {
+        if (request.method === "GET") {
+            if (
+                request.url.startsWith(
+                    "/repos/DuskNotDawn/DSP/actions/runs/123/jobs?",
+                )
+            ) {
+                response.end(
+                    JSON.stringify({
+                        jobs: [
+                            {
+                                id: 456,
+                                name: "ci / gate",
+                                run_id: 123,
+                                run_attempt: 1,
+                                runner_name: "producer-runner",
+                                head_sha: "b".repeat(40),
+                                steps: [
+                                    {
+                                        name: "Expect Mimir results artifact",
+                                        conclusion: "success",
+                                    },
+                                ],
+                            },
+                            {
+                                id: 457,
+                                name: "ci / db",
+                                run_id: 123,
+                                run_attempt: 1,
+                                steps: [
+                                    {
+                                        name: "Upload Mimir results",
+                                        conclusion: "success",
+                                    },
+                                    {
+                                        name: "Expect Mimir results artifact",
+                                        conclusion: missingArchive
+                                            ? "success"
+                                            : "skipped",
+                                    },
+                                ],
+                            },
+                            { id: 789, name: "ci / submit Mimir results" },
+                        ],
+                    }),
+                );
+            } else if (
+                request.url.startsWith(
+                    "/repos/DuskNotDawn/DSP/actions/runs/123/artifacts?",
+                )
+            ) {
+                response.end(
+                    JSON.stringify({
+                        artifacts: [
+                            { id: 10, name: "dsp-mimir-1-456", expired: false },
+                            { id: 11, name: "dsp-mimir-2-999", expired: false },
+                        ],
+                    }),
+                );
+            } else if (
+                request.url === "/repos/DuskNotDawn/DSP/actions/artifacts/10/zip"
+            ) {
+                response.end(readFileSync(archive));
+            } else {
+                assert.fail(`Unexpected GitHub request: ${request.url}`);
+            }
+            return;
+        }
         let body = "";
         request.setEncoding("utf8");
         request.on("data", (chunk) => {
@@ -126,44 +233,31 @@ esac
     });
     try {
         await new Promise((resolve) => receiver.listen(0, "127.0.0.1", resolve));
-        const child = spawn(process.execPath, [ciScript.pathname, "gate"], {
-            cwd,
-            env: {
-                ...process.env,
-                PATH: `${bin}:${process.env.PATH}`,
-                GITHUB_ACTIONS: "false",
-                GITHUB_EVENT_PATH: "",
-                CI_UNIT_SHARDED: "",
-                MIMIR_API_KEY: key,
-                MIMIR_URL: `http://127.0.0.1:${receiver.address().port}`,
-                GITHUB_REPOSITORY: "DuskNotDawn/DSP",
-                GITHUB_RUN_ID: "123",
-                GITHUB_RUN_ATTEMPT: "2",
-                DSP_CI_JOB_ID: qualityExit ? "456" : "",
-                RUNNER_NAME: "runner",
-                DSP_PIN: "a".repeat(40),
+        const url = `http://127.0.0.1:${receiver.address().port}`;
+        const options = {
+            github: {
+                api: url,
+                token: "fake-github-token",
+                repository: "DuskNotDawn/DSP",
+                runId: 123,
+                attempt: 2,
+                submissionJobId: 789,
+                branch: "trusted-branch",
             },
-            stdio: ["ignore", "pipe", "pipe"],
-        });
-        let log = "";
-        child.stdout.on("data", (chunk) => {
-            log += chunk;
-        });
-        child.stderr.on("data", (chunk) => {
-            log += chunk;
-        });
-        const status = await new Promise((resolve, reject) => {
-            child.on("error", reject);
-            child.on("close", resolve);
-        });
-        assert.ok(!log.includes(key));
-        assert.ok(!log.includes("could not submit results"));
+            destination: { apiKey: key, url },
+            dspPin: "a".repeat(40),
+        };
+        const submissionSucceeded = await submitMimirRun(options);
+        if (replay) {
+            assert.equal(await submitMimirRun(options), true);
+        }
         assert.deepEqual(
             pushes.map(({ path }) => path),
             [
                 "/api/sindri-results",
                 ...(qualityExit ? ["/api/sindri-results"] : []),
                 "/api/reports",
+                ...(replay ? ["/api/sindri-results", "/api/reports"] : []),
             ],
         );
         for (const push of pushes) {
@@ -176,31 +270,39 @@ esac
             assert.deepEqual(push.data.ci, {
                 repository: "DuskNotDawn/DSP",
                 runId: 123,
-                attempt: 2,
-                ...(qualityExit ? { jobId: 456 } : { runnerName: "runner" }),
+                attempt: 1,
+                jobId: 456,
+                runnerName: "producer-runner",
                 dspPin: "a".repeat(40),
             });
         }
         assert.deepEqual(pushes[0].data.results, result);
         assert.equal(pushes.at(-1).data.report.id, reportId);
         assert.equal(pushes.at(-1).data.cases[0].key, "determinism");
-        return { log, status, pushes };
+        assert.equal(pushes[0].data.branch, "trusted-branch");
+        assert.equal(pushes[0].data.sha, "b".repeat(40));
+        return { submissionSucceeded, pushes };
     } finally {
         receiver.close();
     }
 }
 
-await test("failed quality still reports unit results and preserves its exit status", async () => {
-    const { log, status, pushes } = await runGate(2);
-    assert.equal(status, 2);
+await test("failed quality leaves its result and unit reports for retries and archive replays", async () => {
+    const { submissionSucceeded, pushes } = await runGate(2, { replay: true });
+    assert.equal(submissionSucceeded, true);
     assert.equal(pushes[0].data.submissionId, pushes[1].data.submissionId);
-    assert.match(log, /^Mimir Sindri submission accepted$/mu);
-    assert.match(log, /^Mimir Report submission accepted$/mu);
+    assert.equal(pushes[0].data.submissionId, pushes[3].data.submissionId);
 });
 
-await test("rejected ingest warns and leaves a passing gate green", async () => {
-    const { log, status } = await runGate(0);
-    assert.equal(status, 0);
-    assert.match(log, /Mimir warning: Sindri: Update the DSP pin/u);
-    assert.doesNotMatch(log, /^Mimir Sindri submission accepted$/mu);
+await test("Mimir rejection fails submission while the gate stays green and reports still arrive", async () => {
+    const { submissionSucceeded } = await runGate(0);
+    assert.equal(submissionSucceeded, false);
+});
+
+await test("a missing producer artifact fails submission after delivering a healthy archive", async () => {
+    const { submissionSucceeded, pushes } = await runGate(2, {
+        missingArchive: true,
+    });
+    assert.equal(submissionSucceeded, false);
+    assert.equal(pushes.at(-1).data.ci.jobId, 456);
 });
