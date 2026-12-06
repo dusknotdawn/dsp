@@ -30,7 +30,10 @@ const passingResult = {
     exceptionCount: 0,
 };
 
-async function runGate(qualityExit, { missingArchive = false } = {}) {
+async function runGate(
+    qualityExit,
+    { missingArchive = false, replay = false } = {},
+) {
     using workspace = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-test-"));
     const cwd = workspace.path;
     const git = (...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
@@ -231,7 +234,7 @@ esac
     try {
         await new Promise((resolve) => receiver.listen(0, "127.0.0.1", resolve));
         const url = `http://127.0.0.1:${receiver.address().port}`;
-        const submissionSucceeded = await submitMimirRun({
+        const options = {
             github: {
                 api: url,
                 token: "fake-github-token",
@@ -243,13 +246,18 @@ esac
             },
             destination: { apiKey: key, url },
             dspPin: "a".repeat(40),
-        });
+        };
+        const submissionSucceeded = await submitMimirRun(options);
+        if (replay) {
+            assert.equal(await submitMimirRun(options), true);
+        }
         assert.deepEqual(
             pushes.map(({ path }) => path),
             [
                 "/api/sindri-results",
                 ...(qualityExit ? ["/api/sindri-results"] : []),
                 "/api/reports",
+                ...(replay ? ["/api/sindri-results", "/api/reports"] : []),
             ],
         );
         for (const push of pushes) {
@@ -279,10 +287,11 @@ esac
     }
 }
 
-await test("failed quality leaves its result and unit reports for a trusted submission retry", async () => {
-    const { submissionSucceeded, pushes } = await runGate(2);
+await test("failed quality leaves its result and unit reports for retries and archive replays", async () => {
+    const { submissionSucceeded, pushes } = await runGate(2, { replay: true });
     assert.equal(submissionSucceeded, true);
     assert.equal(pushes[0].data.submissionId, pushes[1].data.submissionId);
+    assert.equal(pushes[0].data.submissionId, pushes[3].data.submissionId);
 });
 
 await test("Mimir rejection fails submission while the gate stays green and reports still arrive", async () => {

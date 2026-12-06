@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import {
     createWriteStream,
     existsSync,
@@ -54,6 +54,27 @@ async function submit(label, jobId, effect) {
     }
 }
 
+function sindriSubmissionId({ repository, runId, attempt, jobId }) {
+    const input = JSON.stringify([
+        repository.toLowerCase(),
+        runId,
+        attempt,
+        jobId,
+    ]);
+    const bytes = createHash("sha256").update(input).digest().subarray(0, 16);
+    // Mark the hash-derived ID as an RFC 9562 version 8 UUID.
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = bytes.toString("hex");
+    return [
+        hex.slice(0, 8),
+        hex.slice(8, 12),
+        hex.slice(12, 16),
+        hex.slice(16, 20),
+        hex.slice(20),
+    ].join("-");
+}
+
 async function submitArchive(destination, directory, ci, sha, branch) {
     let success = true;
     const sindriFile = join(directory, "ci-reports", "sindri.json");
@@ -66,7 +87,7 @@ async function submitArchive(destination, directory, ci, sha, branch) {
                 "Sindri",
                 ci.jobId,
                 pushSindriResults(destination, {
-                    submissionId: randomUUID(),
+                    submissionId: sindriSubmissionId(ci),
                     project,
                     name,
                     modules,

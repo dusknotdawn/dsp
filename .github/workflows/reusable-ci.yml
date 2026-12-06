@@ -483,7 +483,8 @@ jobs:
     submit-mimir:
         name: submit Mimir results
         needs: [gate, db, db-shard, unit-shard, browser-shard]
-        if: ${{ !cancelled() }}
+        # DSP's local reusable call follows the caller commit, including on PRs.
+        if: ${{ !cancelled() && (github.repository != 'dusknotdawn/dsp' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         permissions:
             actions: read
             contents: read
