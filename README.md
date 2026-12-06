@@ -8,7 +8,7 @@ Shared database, quality and test packages for Dusk's products. Packages ship Ty
 | [`@dusk/sindri`](packages/sindri/README.md)                 | `sindri quality`: the product's own oxfmt, oxlint and Knip, import-graph checks and product commands                           |
 | [`@dusk/test-artifacts`](packages/test-artifacts/README.md) | The `mimir.json` schema and the `.reports/` folder contract                                                                    |
 | [`@dusk/test-reporters`](packages/test-reporters/README.md) | Vitest and Playwright reporters, and journeys with actors and steps                                                            |
-| [`@dusk/test-db`](packages/test-db/README.md)               | Worker database copies, Redis claims, table resets and Vitest presets                                                          |
+| [`@dusk/test-db`](packages/test-db/README.md)               | Worker copies, scenario templates, Redis claims, resets, Vitest presets                                                        |
 | [`@dusk/test-effect`](packages/test-effect/README.md)       | A deterministic clock and id layer                                                                                             |
 | [`@dusk/test-property`](packages/test-property/README.md)   | Property checks with replay commands, and boundary probes                                                                      |
 | [`@dusk/test-browser`](packages/test-browser/README.md)     | Fresh requests, cookie and TOTP helpers, local S3 and HTTP fakes, SvelteKit test-route guards and remote-function interception |

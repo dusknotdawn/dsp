@@ -22,3 +22,4 @@ export {
 } from "./resources.ts";
 export { redisCommands, TestRedisError } from "./redis.ts";
 export { createQueryRecorder, type QueryMeasurement } from "./query-recorder.ts";
+export { restoreScenario, type TestScenario } from "./scenario.ts";
