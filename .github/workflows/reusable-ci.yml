@@ -11,6 +11,10 @@ on:
                 description: Start disposable Postgres and Redis for the test fixtures
                 type: boolean
                 required: true
+            postgres-image:
+                description: Postgres service image when postgres is enabled
+                type: string
+                default: postgres:18
             browser-shards:
                 description: Number of parallel browser shards
                 type: number
@@ -45,7 +49,7 @@ jobs:
             CI_UNIT_SHARDED: ${{ inputs.unit-shards > 1 && '1' || '' }}
         services: &test-services
             postgres:
-                image: ${{ inputs.postgres && 'postgres:18' || '' }}
+                image: ${{ inputs.postgres && (inputs.postgres-image || 'postgres:18') || '' }}
                 env: &postgres-env
                     POSTGRES_USER: ci
                     POSTGRES_PASSWORD: ci-local-only
@@ -458,7 +462,7 @@ jobs:
             DSP_CI_SHARD_RESULT: ${{ needs.db-shard.result }}
         services:
             postgres:
-                image: ${{ inputs.db-shards == 1 && inputs.postgres && 'postgres:18' || '' }}
+                image: ${{ inputs.db-shards == 1 && inputs.postgres && (inputs.postgres-image || 'postgres:18') || '' }}
                 env: *postgres-env
                 ports: *postgres-ports
                 options: *postgres-health
