@@ -162,7 +162,7 @@ it("reports selected Vitest cases, retry attempts, collection errors and coverag
             test("", () => {});
             describe("Accounts", () => {
                 test("", () => expect(value).toBe(2));
-                test("rejects", () => { throw new Error("account rejected"); });
+                test("rejects", () => expect(value, "account rejected").toBe(3));
                 test.skip("archives", () => {});
                 test("retries", { retry: 1 }, () => expect(++tries).toBe(2));
             });
@@ -213,18 +213,63 @@ it("reports selected Vitest cases, retry attempts, collection errors and coverag
         ["accounts.test.mjs", "accounts", "passed"],
     ]);
     const failure = cases.find(({ outcome }) => outcome === "failed");
-    expect(failure?.error?.message).toBe("account rejected");
+    expect(failure?.error).toMatchObject({
+        message: expect.stringContaining("account rejected"),
+        stack: expect.stringContaining("cases/accounts.test.mjs:8:73"),
+        location: { file: "cases/accounts.test.mjs", line: 8, column: 73 },
+    });
     const retry = cases.find(({ outcome }) => outcome === "flaky");
     expect(retry).toMatchObject({
         attempt: 2,
         attempts: [{ attempt: 1, outcome: "failed" }],
     });
-    expect(retry?.attempts[0]?.error?.message).toContain("expected 1");
+    expect(retry?.attempts[0]?.error).toMatchObject({
+        message: expect.stringContaining("expected 1"),
+        location: { file: "cases/accounts.test.mjs", line: 10, column: 69 },
+    });
     expect(report.attachments).toHaveLength(1);
     const coverage = JSON.parse(
         await readFile(join(reportDir, report.attachments[0]!.path), "utf8"),
     );
     expect(coverage.total.lines.pct).toBe(100);
+}, 50_000);
+
+it("preserves supplied Vitest locations and ignores unsuitable frames", async () => {
+    const root = await fixture("unit", {
+        "vitest.config.mjs": vitestConfig(),
+        "cases/location.test.ts": `
+            import { test } from "vitest";
+            import { fileURLToPath } from "node:url";
+            const file = fileURLToPath(import.meta.url);
+            test("supplied", () => {
+                throw Object.assign(new Error("supplied"), {
+                    location: { file: "cases/helper.ts", line: 2, column: 3 },
+                });
+            });
+            test("unsuitable", () => {
+                const error = new Error("unsuitable");
+                error.stack = [
+                    "Error: unsuitable",
+                    "    at " + file.replace("/cases/", "/other/") + ":4:5",
+                    "    at " + file + ":0:5",
+                    "    at " + file + ":4:0",
+                ].join("\\n");
+                throw error;
+            });
+        `,
+    });
+    const result = await launch(root, vitestCli, ["run"]).exited;
+    expect(result.code, result.output).toBe(1);
+    const { cases } = await read(root);
+    expect(cases).toHaveLength(2);
+    expect(
+        cases.find(({ title }) => title[0] === "supplied")?.error?.location,
+    ).toEqual({ file: "cases/helper.ts", line: 2, column: 3 });
+    const unsuitable = cases.find(
+        ({ title }) => title[0] === "unsuitable",
+    )?.error;
+    expect(unsuitable?.message).toBe("unsuitable");
+    expect(unsuitable?.location).toBeUndefined();
 }, 50_000);
 
 it("reports Playwright projects, a failed journey, and a passing retry", async () => {
