@@ -55,7 +55,7 @@ Expect `ci / gate`, `ci / db`, `ci / browser-shard (<i>)`, and `ci / browser` on
 
 Package changes select the changed packages and their dependents. Workspace changes run every check across the workspace. Every shard must write at least one report file, even on a Markdown-only skip. Write a result marker with the skip reason when there are no reports. An empty or missing report directory fails the shard. DSP skips dependency installation and tests for Markdown-only changes and writes result markers for the enabled shards.
 
-DSP's gate writes Sindri JSON alongside the human log. Each selected workspace unit or DB suite writes a Mimir report. The browser shard reports the outer `test-reporters-browser` self-test suite. Its nested Playwright fixture reports stay local. The CI script submits Sindri and new report folders after each stage. A failed gate stage still runs the selected unit suites. Submission warnings do not affect stage outcomes or GitHub shard aggregation.
+DSP's gate writes Sindri JSON alongside the human log. Each selected workspace unit or DB suite writes a Mimir report. The browser shard reports the outer `test-reporters-browser` self-test suite. Its nested Playwright fixture reports stay local. The CI script submits Sindri and new report folders after each stage and logs when Mimir accepts each submission. A failed gate stage still runs the selected unit suites. Submission warnings do not affect stage outcomes or GitHub shard aggregation.
 
 Sindri runs `node --test scripts/ci.test.mjs` in the gate to check submission and stage outcomes against a loopback receiver. Run the same command directly to check the CI wiring on its own.
 

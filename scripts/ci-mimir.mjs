@@ -32,7 +32,7 @@ function checkout(...args) {
 
 async function submit(label, effect) {
     try {
-        return await Effect.runPromise(
+        const result = await Effect.runPromise(
             effect.pipe(
                 Effect.provide(NodeServices.layer),
                 Effect.timeout("15 seconds"),
@@ -46,6 +46,8 @@ async function submit(label, effect) {
                 }),
             ),
         );
+        console.log(`Mimir ${label} submission accepted`);
+        return result;
     } catch (error) {
         // A server error body can contain secrets. Log only known messages and status.
         const reason =
