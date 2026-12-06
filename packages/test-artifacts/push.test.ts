@@ -59,7 +59,20 @@ it("follows a report to closure and retries a transient attachment confirmation 
         const reportPath = path.join(directory, "report.json");
         yield* fs.makeDirectory(path.join(directory, "attachments"));
         yield* fs.writeFileString(path.join(directory, upload.path), "coverage");
-        yield* fs.writeFileString(path.join(directory, "cases.jsonl"), "");
+        const item = {
+            key: "nul-example",
+            title: ["rejects a\0"],
+            file: "example.test.ts",
+            module: "fixture",
+            attempt: 1,
+            outcome: "passed",
+            durationMs: 1,
+            attachments: [],
+        };
+        yield* fs.writeFileString(
+            path.join(directory, "cases.jsonl"),
+            `${JSON.stringify(item)}\n`,
+        );
         yield* fs.writeFileString(
             path.join(directory, ".lock"),
             String(process.pid),
@@ -94,6 +107,10 @@ it("follows a report to closure and retries a transient attachment confirmation 
             expect(input.report.status).toBe(
                 seen.length === 1 ? "running" : "passed",
             );
+            expect(input.cases[0]).toMatchObject({
+                key: item.key,
+                title: ["rejects a\\0"],
+            });
             expect(input.ci).toEqual(ci);
             return Response.json({
                 attachments: input.report.status === "running" ? [upload] : [],
@@ -131,7 +148,7 @@ it("follows a report to closure and retries a transient attachment confirmation 
     expect(snapshots[0]?.pendingAttachments).toEqual([]);
     expect(result).toEqual({
         status: "passed",
-        caseCount: 0,
+        caseCount: 1,
         link: "https://mimir.example.test/p/fixture/r/20261201-101500-unit-a1b2",
         pendingAttachments: [],
     });
