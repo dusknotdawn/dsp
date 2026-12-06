@@ -3,7 +3,7 @@
 Hold a PR for Dusk only when one of these is true:
 
 - The PR's contract asks for a hold. Dusk puts it in the issue or Linear packet the PR fixes.
-- A migration will run against a production database when this PR merges. A schema change that lands on a branch that doesn't deploy holds on the PR that takes it to production.
+- A destructive migration will run against a production database when this PR merges. Destructive means it deletes or rewrites stored rows, drops or renames a table, column, type or enum value, narrows a column type, or adds a constraint that validates existing rows. A destructive change that lands on a branch that doesn't deploy holds on the PR that takes it to production. Additive migrations, such as new tables, nullable columns, indexes, enum values and `NOT VALID` constraints, merge on reviewer approval and roll out by the repo's deployment doc.
 - The change can't be undone by a revert once it ships, such as deleting or rewriting stored data, invalidating credentials, or breaking a published client.
 
 Everything else merges on reviewer approval.
