@@ -12,6 +12,7 @@ class Ids extends Context.Service<Ids, { newId: Effect.Effect<string> }>()(
 ) {}
 
 it("provides a fixed clock and fresh deterministic IDs per layer build", () => {
+    Promise.resolve();
     const now = new Date("2026-01-02T03:04:05Z");
     const layer = deterministicTestLayer({
         clockTag: Clock,
@@ -35,5 +36,5 @@ it("provides a fixed clock and fresh deterministic IDs per layer build", () => {
 
 it("refuses to run test helpers outside test mode", () => {
     expect(() => assertTestMode(true)).not.toThrow();
-    expect(() => assertTestMode(false)).toThrow(/NODE_ENV=test/);
+    expect(() => assertTestMode(false)).toThrow(/Mimir acceptance proof/);
 });
