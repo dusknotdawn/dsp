@@ -11,9 +11,9 @@ Use Node >=26 and pnpm 12.4.2. Run these commands from the repository root:
 - `pnpm install`
 - `pnpm check`
 - `pnpm fmt` or `pnpm fmt:check`
-- `pnpm test:unit`
-- `pnpm test:db`, with the local test environment set as described in README.md
-- `pnpm test`, for both test suites
+- `heim env run dusk-shared/dev -- pnpm test:unit`
+- `heim env run dusk-shared/dev -- pnpm test:db`, with the local test environment set as described in README.md
+- `heim env run dusk-shared/dev -- pnpm test`, for both test suites
 
 Test harnesses use only `TEST_DATABASE_URL`. Its role owns the template, can create and drop databases, and can terminate sessions on the template.
 
