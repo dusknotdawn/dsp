@@ -39,6 +39,8 @@ export default defineConfig({
 
 The reporter writes one attempt per retry and repetition. Module, suite and unhandled errors become run-level `errors`. A run with no test modules records `Vitest ran no test modules`. With coverage enabled, the reporter adds a `json-summary` coverage reporter if missing and attaches the summary to the report.
 
+For case errors, the reporter keeps a supplied location. Otherwise it uses the first Vitest stack frame that matches the test file and has a positive integer line and column. The derived location uses a repository-relative file path.
+
 ## Playwright
 
 ```ts

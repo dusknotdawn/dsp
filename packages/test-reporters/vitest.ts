@@ -1,6 +1,7 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 
 import { Effect } from "effect";
+import type { TestError } from "vitest";
 import type { Reporter, TestCase, TestSpecification, Vitest } from "vitest/node";
 
 import {
@@ -13,6 +14,28 @@ import {
 export type { ReporterOptions } from "./report-run.ts";
 
 type VitestReporterOptions = ReporterOptions & { kind?: "browser" };
+
+function reportCaseError(error: TestError, moduleId: string, file: string) {
+    const reported = reportError(error);
+    if (reported.location || !Array.isArray(error?.stacks)) return reported;
+
+    const frame = error.stacks.find(
+        (frame) =>
+            typeof frame?.file === "string" &&
+            isAbsolute(frame.file) &&
+            resolve(frame.file) === resolve(moduleId) &&
+            Number.isSafeInteger(frame.line) &&
+            frame.line > 0 &&
+            Number.isSafeInteger(frame.column) &&
+            frame.column > 0,
+    );
+    return frame
+        ? {
+              ...reported,
+              location: { file, line: frame.line, column: frame.column },
+          }
+        : reported;
+}
 
 export default class VitestReport implements Reporter {
     private context!: Vitest;
@@ -88,7 +111,8 @@ export default class VitestReport implements Reporter {
             parent = parent.parent
         )
             title.unshift(parent.name);
-        const file = run.file(test.module.moduleId);
+        const { moduleId } = test.module;
+        const file = run.file(moduleId);
         const identity = {
             title: reportTitle(title, file),
             file,
@@ -99,14 +123,15 @@ export default class VitestReport implements Reporter {
             Effect.gen(function* () {
                 const attempts = test.attempts();
                 if (!attempts.length) {
+                    const error = result.errors?.[0];
                     yield* writer.append({
                         ...identity,
                         key: test.id,
                         attempt: 1,
                         outcome: result.state,
                         durationMs: test.diagnostic()?.duration ?? 0,
-                        ...(result.errors?.[0]
-                            ? { error: reportError(result.errors[0]) }
+                        ...(error
+                            ? { error: reportCaseError(error, moduleId, file) }
                             : {}),
                     });
                 }
@@ -123,7 +148,7 @@ export default class VitestReport implements Reporter {
                         durationMs: attempt.duration,
                         ...(error === undefined
                             ? {}
-                            : { error: reportError(error) }),
+                            : { error: reportCaseError(error, moduleId, file) }),
                     });
                 }
             }),
