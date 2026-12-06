@@ -21,7 +21,7 @@ Database self-tests may create or modify only `dusk_shared_test` and its worker 
 
 ## How we work here
 
-- DSP is a tool, not a complex system. Stay lightweight and make bold changes: replace what's wrong outright, skip defensive layers and edge-case hedging, and don't escalate a call the code or this file already settles. Batch related work into few PRs: one PR per feature or per round of fixes, not one per slice. An orchestrator splits tool work into at most a few large slices.
+- Every product's CI and packages pin DSP, so a change here lands in every repo on its next bump. Don't escalate a call the code or this file already settles. Batch related work into few slices: one per feature or per round of fixes. An orchestrator splits tool work into at most a few large slices.
 - DSP is internal tooling. Build the smallest change that works, with focused tests. Review for real bugs: wrong behavior, leaked secrets, broken safety rules and crashes. Skip product-grade polish.
 - A change that alters behavior updates the doc that owns that behavior in the same commit or PR. The table below names each owner.
 - Run whole-suite checks such as `pnpm test` once at the end of a large change, not between steps.
