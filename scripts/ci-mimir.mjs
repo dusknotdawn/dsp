@@ -33,7 +33,11 @@ function warnMimir(message, ...secrets) {
             .replaceAll("&", "&amp;")
             .replaceAll("<", "&lt;")
             .replaceAll(">", "&gt;");
-        appendFileSync(process.env.GITHUB_STEP_SUMMARY, `<p>${html}</p>\n`);
+        try {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, `<p>${html}</p>\n`);
+        } catch {
+            console.warn("::warning::Mimir: Could not write job summary");
+        }
     }
 }
 

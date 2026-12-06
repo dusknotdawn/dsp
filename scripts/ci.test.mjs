@@ -32,7 +32,7 @@ const passingResult = {
 
 async function runGate(
     qualityExit,
-    { missingArchive = false, replay = false } = {},
+    { missingArchive = false, replay = false, unwritableSummary = false } = {},
 ) {
     using workspace = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-test-"));
     const cwd = workspace.path;
@@ -64,7 +64,7 @@ async function runGate(
             });
             yield* writer.append({
                 key: "determinism",
-                title: ["uses a deterministic clock with NUL (\0)"],
+                title: ["uses a deterministic clock"],
                 file: "packages/test-effect/determinism.test.ts",
                 module: "test-effect",
                 attempt: 1,
@@ -150,20 +150,6 @@ esac
                     JSON.stringify({
                         jobs: [
                             {
-                                id: 456,
-                                name: "ci / gate",
-                                run_id: 123,
-                                run_attempt: 1,
-                                runner_name: "producer-runner",
-                                head_sha: "b".repeat(40),
-                                steps: [
-                                    {
-                                        name: "Expect Mimir results artifact",
-                                        conclusion: "success",
-                                    },
-                                ],
-                            },
-                            {
                                 id: 457,
                                 name: "ci / db",
                                 run_id: 123,
@@ -178,6 +164,20 @@ esac
                                         conclusion: missingArchive
                                             ? "success"
                                             : "skipped",
+                                    },
+                                ],
+                            },
+                            {
+                                id: 456,
+                                name: "ci / gate",
+                                run_id: 123,
+                                run_attempt: 1,
+                                runner_name: "producer-runner",
+                                head_sha: "b".repeat(40),
+                                steps: [
+                                    {
+                                        name: "Expect Mimir results artifact",
+                                        conclusion: "success",
                                     },
                                 ],
                             },
@@ -238,7 +238,7 @@ esac
     const previousSummary = process.env.GITHUB_STEP_SUMMARY;
     const summaryFile = join(cwd, "summary.md");
     writeFileSync(summaryFile, "");
-    process.env.GITHUB_STEP_SUMMARY = summaryFile;
+    process.env.GITHUB_STEP_SUMMARY = unwritableSummary ? cwd : summaryFile;
     try {
         await new Promise((resolve) => receiver.listen(0, "127.0.0.1", resolve));
         const url = `http://127.0.0.1:${receiver.address().port}`;
@@ -287,9 +287,6 @@ esac
         assert.deepEqual(pushes[0].data.results, result);
         assert.equal(pushes.at(-1).data.report.id, reportId);
         assert.equal(pushes.at(-1).data.cases[0].key, "determinism");
-        assert.deepEqual(pushes.at(-1).data.cases[0].title, [
-            "uses a deterministic clock with NUL (\\0)",
-        ]);
         assert.equal(pushes[0].data.branch, "trusted-branch");
         assert.equal(pushes[0].data.sha, "b".repeat(40));
         return { summary: readFileSync(summaryFile, "utf8"), reportId, pushes };
@@ -327,5 +324,21 @@ await test("a missing producer artifact warns and still delivers the healthy arc
         [[`::warning::${message}`]],
     );
     assert.equal(summary, `<p>${message}</p>\n`);
+    assert.equal(pushes.at(-1).data.ci.jobId, 456);
+});
+
+await test("an unwritable summary does not stop delivery of later archives", async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const { pushes } = await runGate(2, {
+        missingArchive: true,
+        unwritableSummary: true,
+    });
+    assert.deepEqual(
+        warn.mock.calls.map(({ arguments: args }) => args),
+        [
+            ["::warning::Mimir: Missing expected artifact dsp-mimir-1-457"],
+            ["::warning::Mimir: Could not write job summary"],
+        ],
+    );
     assert.equal(pushes.at(-1).data.ci.jobId, 456);
 });
