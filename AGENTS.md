@@ -65,7 +65,7 @@ Infisical checks the caller's repository owner ID and the DSP reusable workflow 
 
 The submitter reads the repository and run ID from the GitHub context. The Actions API supplies producer job IDs, run attempts, and runner names. The artifact name matches the producer's attempt and `job.check_run_id`. Archives contain result data. Mimir joins it to the producing GitHub job.
 
-The submitter retries transient Mimir failures. The separate submission check can fail visibly and stays optional. Rerun the submission job in Actions to submit retained archives again. Replays use the producing jobs' original attempts. Artifact uploads use the repository's retention settings.
+The submitter retries transient Mimir failures. A failed upload or missing expected archive also fails the separate submission check, which stays optional. Rerun the submission job in Actions to submit retained archives again. Replays use the producing jobs' original attempts. Artifact uploads use the repository's retention settings.
 
 Sindri runs `node --test scripts/ci.test.mjs` in the gate to check submission and stage outcomes against a loopback receiver. Run it directly with Node and Python 3 to check the CI wiring. [Mimir issue #9](https://github.com/dusknotdawn/mimir/issues/9) tracks acceptance.
 

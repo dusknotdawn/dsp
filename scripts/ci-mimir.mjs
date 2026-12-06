@@ -163,19 +163,30 @@ export async function submitMimirRun({ github, destination, dspPin }) {
                     job.run_attempt <= github.attempt &&
                     job.steps?.some(
                         (step) =>
-                            step.name === "Upload Mimir results" &&
+                            step.name === "Expect Mimir results artifact" &&
                             step.conclusion === "success",
                     ),
             )
             .map((job) => [`dsp-mimir-${job.run_attempt}-${job.id}`, job]),
     );
 
+    const archives = new Map(
+        artifacts
+            .filter(
+                (artifact) =>
+                    !artifact.expired && Number.isSafeInteger(artifact.id),
+            )
+            .map((artifact) => [artifact.name, artifact]),
+    );
     let success = true;
     let count = 0;
-    for (const artifact of artifacts) {
-        const job = producers.get(artifact.name);
-        if (!job || artifact.expired || !Number.isSafeInteger(artifact.id))
+    for (const [name, job] of producers) {
+        const artifact = archives.get(name);
+        if (!artifact) {
+            console.warn(`Mimir warning: missing expected artifact ${name}`);
+            success = false;
             continue;
+        }
         count++;
 
         const ci = {

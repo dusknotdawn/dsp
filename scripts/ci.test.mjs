@@ -30,7 +30,7 @@ const passingResult = {
     exceptionCount: 0,
 };
 
-async function runGate(qualityExit) {
+async function runGate(qualityExit, { missingArchive = false } = {}) {
     using workspace = mkdtempDisposableSync(join(tmpdir(), "dsp-ci-test-"));
     const cwd = workspace.path;
     const git = (...args) => execFileSync("git", args, { cwd, stdio: "ignore" });
@@ -155,8 +155,26 @@ esac
                                 head_sha: "b".repeat(40),
                                 steps: [
                                     {
+                                        name: "Expect Mimir results artifact",
+                                        conclusion: "success",
+                                    },
+                                ],
+                            },
+                            {
+                                id: 457,
+                                name: "ci / db",
+                                run_id: 123,
+                                run_attempt: 1,
+                                steps: [
+                                    {
                                         name: "Upload Mimir results",
                                         conclusion: "success",
+                                    },
+                                    {
+                                        name: "Expect Mimir results artifact",
+                                        conclusion: missingArchive
+                                            ? "success"
+                                            : "skipped",
                                     },
                                 ],
                             },
@@ -270,4 +288,12 @@ await test("failed quality leaves its result and unit reports for a trusted subm
 await test("Mimir rejection fails submission while the gate stays green and reports still arrive", async () => {
     const { submissionSucceeded } = await runGate(0);
     assert.equal(submissionSucceeded, false);
+});
+
+await test("a missing producer artifact fails submission after delivering a healthy archive", async () => {
+    const { submissionSucceeded, pushes } = await runGate(2, {
+        missingArchive: true,
+    });
+    assert.equal(submissionSucceeded, false);
+    assert.equal(pushes.at(-1).data.ci.jobId, 456);
 });

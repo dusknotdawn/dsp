@@ -92,6 +92,7 @@ jobs:
             - run: pnpm ci:gate
             - &upload-mimir-results
               name: Upload Mimir results
+              id: upload-mimir
               if: ${{ always() && env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               continue-on-error: true
               uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -103,6 +104,11 @@ jobs:
                       .reports/
                   if-no-files-found: ignore
                   include-hidden-files: true
+            - &expect-mimir-results
+              name: Expect Mimir results artifact
+              if: ${{ always() && (steps.upload-mimir.outcome == 'failure' || steps.upload-mimir.outputs.artifact-id != '') }}
+              shell: bash
+              run: echo "Expected artifact dsp-mimir-${{ github.run_attempt }}-${{ job.check_run_id }}"
             - &check-pnpm-store
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               name: Check whether the caller populated the pnpm store
@@ -182,6 +188,7 @@ jobs:
                   key: ${{ steps.playwright-cache.outputs.key }}
             - run: pnpm ci:browser
             - *upload-mimir-results
+            - *expect-mimir-results
             - *check-pnpm-store
             - name: Upload browser report
               if: ${{ always() }}
@@ -301,6 +308,7 @@ jobs:
             - id: shard-tests
               run: pnpm ci:unit
             - *upload-mimir-results
+            - *expect-mimir-results
             - *check-pnpm-store
             - &record-shard-result
               name: Record shard test result
@@ -429,6 +437,7 @@ jobs:
             - id: shard-tests
               run: pnpm ci:db
             - *upload-mimir-results
+            - *expect-mimir-results
             - *check-pnpm-store
             - *record-shard-result
             - *upload-shard-results
@@ -465,6 +474,7 @@ jobs:
             - run: pnpm ci:db
               if: ${{ inputs.db-shards == 1 }}
             - *upload-mimir-results
+            - *expect-mimir-results
             - *check-pnpm-store
             - *download-shard-results
             - *extract-shard-reports
