@@ -26,12 +26,6 @@ on:
             mimir-url:
                 description: Optional Mimir ingest URL for the caller's CI scripts
                 type: string
-        secrets:
-            MIMIR_API_KEY:
-                required: false
-
-permissions:
-    contents: read
 
 env:
     # Caller scripts decide whether to install dependencies after inspecting the diff.
@@ -92,9 +86,36 @@ jobs:
             - &setup-bun
               if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
               uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+            - &fetch-mimir-key
+              name: Fetch Mimir ingest key
+              if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
+              uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+              continue-on-error: true
+              timeout-minutes: 1
+              with:
+                  method: oidc
+                  identity-id: 22aa3a55-d031-4329-9666-d88e48d28e92
+                  oidc-audience: infisical-ci
+                  project-slug: infra
+                  env-slug: prod
+                  secret-name: MIMIR_CI_INGEST_KEY
+                  include-imports: "false"
+            - &scope-mimir-key
+              name: Limit Mimir key to the CI stage
+              id: mimir-key
+              if: ${{ env.DSP_CI_AGGREGATE_ONLY != 'true' }}
+              shell: bash
+              run: |
+                  # The action masks the key and exports it through GITHUB_ENV.
+                  printf 'MIMIR_CI_INGEST_KEY=\n' >> "$GITHUB_ENV"
+                  if [[ -z "${MIMIR_CI_INGEST_KEY:-}" || "$MIMIR_CI_INGEST_KEY" == *[$'\r\n']* ]]; then
+                      echo '::warning::Mimir ingest key unavailable. CI will continue without submitting results.'
+                  else
+                      printf 'key=%s\n' "$MIMIR_CI_INGEST_KEY" >> "$GITHUB_OUTPUT"
+                  fi
             - run: pnpm ci:gate
               env: &mimir-env
-                  MIMIR_API_KEY: ${{ secrets.MIMIR_API_KEY }}
+                  MIMIR_API_KEY: ${{ steps.mimir-key.outputs.key }}
                   MIMIR_URL: ${{ inputs.mimir-url }}
                   DSP_CI_JOB_ID: ${{ job.check_run_id }}
                   DSP_PIN: ${{ job.workflow_sha }}
@@ -111,6 +132,8 @@ jobs:
     plan:
         name: browser plan
         if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+        permissions: &read-contents
+            contents: read
         runs-on: ${{ inputs.runner }}
         env:
             SHARD_COUNT: ${{ inputs.browser-shards }}
@@ -173,6 +196,8 @@ jobs:
               with:
                   path: ~/.cache/ms-playwright
                   key: ${{ steps.playwright-cache.outputs.key }}
+            - *fetch-mimir-key
+            - *scope-mimir-key
             - run: pnpm ci:browser
               env: *mimir-env
             - *check-pnpm-store
@@ -190,6 +215,7 @@ jobs:
         name: browser
         needs: [plan, browser-shard]
         if: ${{ always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+        permissions: *read-contents
         env:
             DSP_CI_SHARDS: ${{ needs.plan.outputs.shards || '[]' }}
             DSP_CI_ARTIFACT_PREFIX: browser-blob
@@ -261,6 +287,7 @@ jobs:
     unit-plan:
         name: unit plan
         if: ${{ inputs.unit-shards != 1 }}
+        permissions: *read-contents
         runs-on: ${{ inputs.runner }}
         env:
             SHARD_COUNT: ${{ inputs.unit-shards }}
@@ -289,6 +316,8 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
+            - *fetch-mimir-key
+            - *scope-mimir-key
             - id: shard-tests
               run: pnpm ci:unit
               env: *mimir-env
@@ -319,6 +348,7 @@ jobs:
         name: unit
         needs: [unit-plan, unit-shard]
         if: ${{ always() && inputs.unit-shards != 1 }}
+        permissions: *read-contents
         env:
             DSP_CI_SHARDS: ${{ needs.unit-plan.outputs.shards || '[]' }}
             DSP_CI_ARTIFACT_PREFIX: unit-results
@@ -387,6 +417,7 @@ jobs:
     db-plan:
         name: db plan
         if: ${{ inputs.db-shards != 1 }}
+        permissions: *read-contents
         runs-on: ${{ inputs.runner }}
         env:
             SHARD_COUNT: ${{ inputs.db-shards }}
@@ -415,6 +446,8 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
+            - *fetch-mimir-key
+            - *scope-mimir-key
             - id: shard-tests
               run: pnpm ci:db
               env: *mimir-env
@@ -451,6 +484,8 @@ jobs:
             - *setup-pnpm
             - *setup-node
             - *setup-bun
+            - *fetch-mimir-key
+            - *scope-mimir-key
             - run: pnpm ci:db
               if: ${{ inputs.db-shards == 1 }}
               env: *mimir-env
