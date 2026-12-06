@@ -191,13 +191,16 @@ esac
 }
 
 await test("failed quality still reports unit results and preserves its exit status", async () => {
-    const { status, pushes } = await runGate(2);
+    const { log, status, pushes } = await runGate(2);
     assert.equal(status, 2);
     assert.equal(pushes[0].data.submissionId, pushes[1].data.submissionId);
+    assert.match(log, /^Mimir Sindri submission accepted$/mu);
+    assert.match(log, /^Mimir Report submission accepted$/mu);
 });
 
 await test("rejected ingest warns and leaves a passing gate green", async () => {
     const { log, status } = await runGate(0);
     assert.equal(status, 0);
     assert.match(log, /Mimir warning: Sindri: Update the DSP pin/u);
+    assert.doesNotMatch(log, /^Mimir Sindri submission accepted$/mu);
 });
