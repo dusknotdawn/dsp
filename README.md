@@ -40,24 +40,25 @@ Shared changes land here first. Products then bump their submodule pin and updat
 
 Run these from this repository's root:
 
-| Command                       | What it does                               |
-| ----------------------------- | ------------------------------------------ |
-| `pnpm install`                | Install the workspace                      |
-| `pnpm check`                  | Typecheck every package                    |
-| `pnpm fmt` / `pnpm fmt:check` | Format, or check formatting                |
-| `pnpm quality`                | Run `sindri quality` on this repository    |
-| `pnpm test:unit`              | Unit self-tests                            |
-| `pnpm test:db`                | Database self-tests, one package at a time |
-| `pnpm test`                   | Both suites                                |
+| Command                                          | What it does                               |
+| ------------------------------------------------ | ------------------------------------------ |
+| `pnpm install`                                   | Install the workspace                      |
+| `pnpm check`                                     | Typecheck every package                    |
+| `pnpm fmt` / `pnpm fmt:check`                    | Format, or check formatting                |
+| `pnpm quality`                                   | Run `sindri quality` on this repository    |
+| `heim env run dusk-shared/dev -- pnpm test:unit` | Unit self-tests                            |
+| `heim env run dusk-shared/dev -- pnpm test:db`   | Database self-tests, one package at a time |
+| `heim env run dusk-shared/dev -- pnpm test`      | Both suites                                |
 
 The reporter self-tests in `pnpm test:unit` launch Playwright, so they need Chromium and Playwright's ffmpeg in the browser cache.
 
 ## Test environment
 
-`pnpm test:db` reads these variables. [`.env.example`](.env.example) lists them.
+Run the local test commands from the repository root with Heimdall. `heim env run dusk-shared/dev -- pnpm test:db` injects the Infisical dev values. [`.env.example`](.env.example) lists the keys. GitHub Actions uses its own Postgres and Redis services.
 
 - `NODE_ENV=test`.
 - `TEST_DATABASE_URL`: a loopback Postgres URL naming `dusk_shared_test` on port 5432. Its role owns the template, can create and drop databases, and can terminate sessions on the template. The self-tests create, modify and drop only `dusk_shared_test` and its worker copies.
+- `TEST_DATABASE_ADMIN_URL`: the local Postgres maintenance URL for manual setup. The tests use `TEST_DATABASE_URL`.
 - `REDIS_URL`: a plaintext `redis://` loopback URL with a database index above zero. The self-tests flush Redis databases from that index upward, so point it at a dedicated Redis instance. Without it, the Redis claim test fails with a message asking for it.
 - `TEST_DB_LANE`: optional. Set a distinct value for each concurrent run that shares the template.
 
